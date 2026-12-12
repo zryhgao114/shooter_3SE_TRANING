@@ -1,0 +1,132 @@
+#ifndef _SYSTEM_H_
+#define _SYSTEM_H_
+
+/* FreeRTOS 必须先于 queue/task 包含 */
+#include "FreeRTOS.h"
+#include "task.h"
+#include "queue.h"
+
+/* 各子模块自己的头文件（类型、extern、接口都在各自头里） */
+#include "Remote_Control.h"
+#include "can.h"
+#include "motor_init.h"
+#include "Gymba_state.h"
+#include "Shooter_state.h"
+
+/* ============================================================
+ * 一、应用主状态（枚举 + 结构体）
+ * ============================================================ */
+
+typedef enum
+{
+    LOCKED = 0U,
+    PROTECT,
+    ROUGH,
+    FINE
+} rc_state_t;
+
+typedef enum
+{
+    STOP = 0U,
+    READY,
+    PUSH,
+    BLOCK
+} shoot_state_t;
+
+typedef struct
+{
+    rc_state_t     rc_state;
+    shoot_state_t  shoot_state;
+
+    float gymba_yaw_speed;      /* 云台 yaw 目标角速度，rad/s */
+    float gymba_pitch_speed;    /* 云台 pitch 目标角速度，rad/s */
+    float shoot_speed;          /* 摩擦轮目标，电机转子 rpm */
+} system_state_t;
+
+extern system_state_t state;
+extern RC_Ctrl_t      now;      /* 遥控快照，StateUpdate 里更新 */
+
+/* ============================================================
+ * 二、CAN 索引 / 任务周期 / 任务句柄 / 栈和优先级
+ * ============================================================ */
+
+#define SYSTEM_CAN1_INDEX       0U
+#define SYSTEM_CAN2_INDEX       1U
+#define SYSTEM_CAN3_INDEX       2U
+
+#define TASK_TRANSMIT_PERIOD_MS 10U
+
+extern TaskHandle_t    GymbaTaskHandle;
+extern TaskHandle_t    ShootTaskHandle;
+extern TaskHandle_t  CANTransmitHandle;
+extern TaskHandle_t UARTTransmitHandle;
+extern TaskHandle_t DecisionTaskHandle;
+extern TaskHandle_t   RemoteTaskHandle;
+
+#define SHOOT_TASK_SIZE            512U
+#define GYMBA_YASK_SIZE            512U
+#define UART_TRANSMIT_SIZE         256U
+#define CAN_TRANSMIT_SIZE          256U
+#define TASK_DECISION_SIZE         256U
+#define REMOTE_TASK_SIZE           256U
+
+#define SHOOT_TASK_PRIORITY          3U
+#define GYMBA_YASK_PRIORITY          3U
+#define UART_TRANSMIT_PRIORITY       2U
+#define CAN_TRANSMIT_PRIORITY        5U
+#define TASK_DECISION_PRIORITY       4U
+#define REMOTE_TASK_PRIORITY         4U
+
+/* ============================================================
+ * 三、调试要改的参数
+ *    调车时基本只动这一段；模块内部不再各自写一份默认值。
+ * ============================================================ */
+
+/* ---- 云台：ROUGH=快，FINE=慢；单位 rad/s（摇杆满行程对应的目标角速度） ---- */
+#define ROUGH_GYMBA_YAW_SPEED       3.0f
+#define FINE_GYMBA_YAW_SPEED        0.6f
+#define ROUGH_GYMBA_PITCH_SPEED     1.0f
+#define FINE_GYMBA_PITCH_SPEED      0.2f
+
+#define GYMBA_PERIOD_S              0.001f
+#define GYMBA_RC_STICK_MAX          660.0f
+#define GYMBA_RC_STICK_DEADZONE     10
+
+/* yaw 目标角硬边界（DM MIT 位置量程 ±12.5rad，留余量） */
+#define GYMBA_YAW_TARGET_LIMIT_RAD  11.0f
+
+/* pitch 机械限位（度，相对 GIMBAL_PITCH_ZERO_POINT） */
+#define GYMBA_PITCH_MIN_DEG         (-6.0f)
+#define GYMBA_PITCH_MAX_DEG         (37.5f)
+#define GYMBA_PITCH_TRIP_MARGIN_DEG 2.0f
+
+/* yaw 堵转 */
+#define GYMBA_YAW_STALL_ERR_RAD     0.30f
+#define GYMBA_YAW_STALL_SPEED_RAD   0.25f
+#define GYMBA_YAW_STALL_MS          250U
+
+/* 退出堵转锁存 */
+#define GYMBA_YAW_CENTER_STICK      0.15f
+#define GYMBA_YAW_CENTER_MS         150U
+#define GYMBA_YAW_STALL_REVERSE     0.30f
+
+/* 反馈超时 / DM 补使能周期 */
+#define GYMBA_FB_TIMEOUT_MS         20U
+#define GYMBA_DM_ENABLE_PERIOD_MS   500U
+
+/* ---- 发射：READY=慢速待机，PUSH=加速到稳定；单位：电机转子 rpm ---- */
+#define READY_SHOOT_SPEED           1500.0f
+#define PUSH_SHOOT_SPEED            4300.0f
+
+#define SHOOT_PERIOD_S              0.001f
+#define SHOOT_FRIC_RAMP_RAD_S2      20.0f       /* 摩擦轮升降速斜坡，rad/s² */
+#define SHOOT_FRIC_READY_RATIO      0.95f       /* 实际转速达到目标的这个比例才允许拨弹 */
+
+#define SHOOT_STIR_STEP_RAD         1.0471976f  /* 60° 一格 */
+#define SHOOT_STIR_MAX_PENDING_RAD  0.25f       /* 上一格误差小于此值才接受下一发 */
+#define SHOOT_STIR_STEP_SIGN        (+1)
+
+#define SHOOT_FB_TIMEOUT_MS         20U
+#define SHOOT_DM_ENABLE_PERIOD_MS   500U
+
+#endif

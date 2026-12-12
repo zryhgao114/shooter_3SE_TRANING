@@ -1,0 +1,103 @@
+#include "statemachine.h"
+#include "Remote_Control.h"
+#include "system.h"
+
+system_state_t state;
+RC_Ctrl_t now;
+
+void StateInit(void)
+{
+    state.rc_state = LOCKED;
+    state.shoot_state = STOP;
+    state.gymba_yaw_speed = 0.0f;
+    state.gymba_pitch_speed = 0.0f;
+    state.shoot_speed = 0.0f;
+}
+
+/* LOCKED / PROTECT / 未解锁：把所有输出状态归零。
+ * 发射任务只按 shoot_state 选档，这里不复位就会出现“保护了但摩擦轮还在转”。 */
+static void State_ForceStop(void)
+{
+    state.shoot_state        = STOP;
+    state.shoot_speed        = 0.0f;
+    state.gymba_yaw_speed    = 0.0f;
+    state.gymba_pitch_speed  = 0.0f;
+}
+
+void StateUpdate(void)
+{
+    Remote_Get(&now);
+    Protect_Judge();
+
+    //云台状态判断
+    if (now.online == 0U)
+    {
+        state.rc_state = LOCKED;
+        State_ForceStop();
+    }
+    else if (now.protect != 0U)
+    {
+        state.rc_state = PROTECT;
+        State_ForceStop();
+    }
+    else if (now.armed == 0U)
+    {
+        state.rc_state = LOCKED;
+        State_ForceStop();
+    }
+    else
+    {
+        switch(now.rc.s2)
+        {
+        case RC_SW_MID:  state.rc_state = ROUGH;  
+                         state.gymba_yaw_speed = ROUGH_GYMBA_YAW_SPEED;  
+                         state.gymba_pitch_speed = ROUGH_GYMBA_PITCH_SPEED; break;
+        case RC_SW_DOWN: state.rc_state = FINE;  
+                         state.gymba_yaw_speed = FINE_GYMBA_YAW_SPEED;  
+                         state.gymba_pitch_speed = FINE_GYMBA_PITCH_SPEED; break;
+        default:         state.rc_state = LOCKED;
+                         State_ForceStop(); break;
+        }
+        //发射状态判断
+        if (state.rc_state == FINE)
+        {
+            state.shoot_state = READY;
+            state.shoot_speed = READY_SHOOT_SPEED;
+        }
+        else if (state.rc_state == ROUGH)
+        {
+            state.shoot_state = STOP;
+            state.shoot_speed = 0.0f;
+        }
+
+        if(state.shoot_state == READY && now.rc.s1 == RC_SW_MID)
+        {
+            state.shoot_state = PUSH;
+            state.shoot_speed = PUSH_SHOOT_SPEED;
+        }
+    }
+}
+
+
+void Protect_Judge(void)
+{
+    uint8_t judge = 0U;
+
+    for (int i = 0;i < 3;i++)
+    {
+        if (DJI3508[i].protect != 0U)
+        {
+            judge = 1U;
+            break;
+        }
+    }
+
+    if ((DM4310.protect != 0U) || (DM6006.protect != 0U) || (MG6012_i8.protect != 0U))
+    {
+       judge = 1U;
+    }
+
+    /* now.protect 进入本函数前已经带着 Remote_Update() 写的“双上保护”，
+     * 这里只能做逻辑或，不能覆盖，否则遥控器保护会被电机判断冲掉。 */
+    now.protect = (uint8_t)(((now.protect != 0U) || (judge != 0U)) ? 1U : 0U);
+}
