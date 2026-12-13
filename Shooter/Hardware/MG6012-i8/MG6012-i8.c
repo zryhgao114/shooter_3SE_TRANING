@@ -16,6 +16,7 @@ static pid_type pid_mg6012_speed;
 static uint16_t mg6012_zero_encoder = (uint16_t)GIMBAL_PITCH_ZERO_POINT;
 static uint16_t mg6012_last_encoder = 0U;
 static uint8_t  mg6012_encoder_valid = 0U;
+static float    mg6012_speed_lpf = 0.0f;
 
 void MGMotorInit(motor_t *motor)
 {
@@ -47,6 +48,7 @@ void MGMotorInit(motor_t *motor)
 
     mg6012_last_encoder = 0U;
     mg6012_encoder_valid = 0U;
+    mg6012_speed_lpf = 0.0f;
 }
 
 /*
@@ -83,7 +85,11 @@ void MG6012_i8Motor_ParaHandle(motor_t *mot, uint8_t adata[])
     //编码器是单圈绝对值(0~65535)，相对机械零位换算成 -PI~PI
     int16_t encoder_delta = (int16_t)(encoder - mg6012_zero_encoder);
     mot->realangle = (float)encoder_delta * MG6012_ENC2RAD * (float)mot->dir;
-    mot->realrotationrate = (float)speed_dps * MG6012_DEG2RAD * (float)mot->dir;
+
+    /* 0xA1 反馈 speed_dps 为电机转子转速，除以 8:1 减速比还原输出轴角速度，再做一阶低通滤除齿隙抖动 */
+    float raw_rate = ((float)speed_dps / MG6012_GEAR_RATIO) * MG6012_DEG2RAD * (float)mot->dir;
+    mg6012_speed_lpf += 0.30f * (raw_rate - mg6012_speed_lpf);
+    mot->realrotationrate = mg6012_speed_lpf;
 }
 
 /* 先发 0x88 让驱动器从关闭状态进入运行，再发 0xA1 iq=0 进入转矩闭环。
@@ -135,6 +141,7 @@ void MG6012_i8Release(void)
 
     if (mot->positionPID != NULL) PID_Reset(mot->positionPID);
     if (mot->speedPID != NULL)    PID_Reset(mot->speedPID);
+    mg6012_speed_lpf = 0.0f;
     mot->targetangle = mot->realangle;
     mot->targetrotationrate = 0.0f;
     mot->out = 0;

@@ -23,7 +23,7 @@ void PID_Init(pid_type *pid, float kp, float ki, float kd, float out_max, float 
     pid->output_max = out_max;
 }
 
-// 位置式 PID 计算
+// 位置式 PID 计算（带抗积分饱和）
 float PID_Calculate(pid_type *pid, float target, float measure)
 {
     if(pid == 0) return 0.0f;
@@ -31,18 +31,32 @@ float PID_Calculate(pid_type *pid, float target, float measure)
     pid->target = target;
     pid->measure = measure;
     
-    // 1. 计算误差
+    // 1. 计算误差与 P/D 项
     pid->error = pid->target - pid->measure;
-    
-    // 2. 累计积分（带限幅）
-    pid->integral += pid->error;
-    if (pid->integral > pid->integral_max) pid->integral = pid->integral_max;
-    if (pid->integral < -pid->integral_max) pid->integral = -pid->integral_max;
+    float p_out = pid->kp * pid->error;
+    float d_out = pid->kd * (pid->error - pid->last_error);
+
+    // 2. 抗积分饱和：ki==0 时不积分；输出已达限幅且误差同向时停止积分
+    if (pid->ki == 0.0f)
+    {
+        pid->integral = 0.0f;
+    }
+    else
+    {
+        float next_integral = pid->integral + pid->error;
+        if (next_integral > pid->integral_max)  next_integral = pid->integral_max;
+        if (next_integral < -pid->integral_max) next_integral = -pid->integral_max;
+
+        float raw_out = p_out + (pid->ki * next_integral) + d_out;
+        if (!((raw_out > pid->output_max && pid->error > 0.0f) ||
+              (raw_out < -pid->output_max && pid->error < 0.0f)))
+        {
+            pid->integral = next_integral;
+        }
+    }
     
     // 3. 计算输出 (P + I + D)
-    pid->output = (pid->kp * pid->error) + 
-                  (pid->ki * pid->integral) + 
-                  (pid->kd * (pid->error - pid->last_error));
+    pid->output = p_out + (pid->ki * pid->integral) + d_out;
                   
     // 4. 记录上次误差
     pid->last_error = pid->error;

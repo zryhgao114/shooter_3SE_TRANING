@@ -31,9 +31,9 @@
 #define DM6006_KD_MAX                 (5.0f)
 
 //位置环输出的是目标转速(rad/s)
-#define GIMBAL_YAW_POS_KP             1.0f
+#define GIMBAL_YAW_POS_KP             1.5f
 #define GIMBAL_YAW_POS_KI             0.0f
-#define GIMBAL_YAW_POS_KD             0.0f
+#define GIMBAL_YAW_POS_KD             5.0f
 #define GIMBAL_YAW_POS_OUT_MAX        10.0f
 #define GIMBAL_YAW_POS_INT_MAX        5.0f
 

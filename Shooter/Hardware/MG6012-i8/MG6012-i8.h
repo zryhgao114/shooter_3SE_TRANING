@@ -16,22 +16,23 @@
 #define GIMBAL_PITCH_DIRECTION        1
 #define GIMBAL_PITCH_CONTROL_MODE     MODE_TORQUE
 
-//位置环输出的是目标转速(rad/s)
-#define GIMBAL_PITCH_POS_KP           2.0f
+//位置环输出的是目标转速(rad/s)（纯 P，速度环负责阻尼）
+#define GIMBAL_PITCH_POS_KP           6.0f
 #define GIMBAL_PITCH_POS_KI           0.0f
 #define GIMBAL_PITCH_POS_KD           0.0f
-#define GIMBAL_PITCH_POS_OUT_MAX      12.0f
+#define GIMBAL_PITCH_POS_OUT_MAX      4.0f
 #define GIMBAL_PITCH_POS_INT_MAX      5.0f
 
-//速度环输出的是力矩电流 iq(-2048~2048)
-#define GIMBAL_PITCH_SPEED_KP         2.0f
-#define GIMBAL_PITCH_SPEED_KI         0.0f
+//速度环输出的是力矩电流 iq(-2048~2048)（基于真实输出轴角速度，带抗饱和 KI，最大 I 输出限在 300 iq）
+#define GIMBAL_PITCH_SPEED_KP         120.0f
+#define GIMBAL_PITCH_SPEED_KI         0.12f
 #define GIMBAL_PITCH_SPEED_KD         0.0f
-#define GIMBAL_PITCH_SPEED_OUT_MAX    2000.0f
-#define GIMBAL_PITCH_SPEED_INT_MAX    4000.0f
+#define GIMBAL_PITCH_SPEED_OUT_MAX    900.0f
+#define GIMBAL_PITCH_SPEED_INT_MAX    2500.0f
 
 //PID参数
 #define MG6012_PI               3.1415926535f
+#define MG6012_GEAR_RATIO       8.0f                            //MG6012-i8 8:1 行星减速比（0xA1 反馈 speed 为转子 dps）
 #define MG6012_DEG2RAD          (MG6012_PI / 180.0f)
 #define MG6012_RAD2DEG          (180.0f / MG6012_PI)
 #define MG6012_ENC2RAD          (2.0f * MG6012_PI / 65536.0f)   //16位编码器 -> rad
@@ -53,10 +54,10 @@
 //安全参数——>防堵转和疯转
 #define MG6012_OVER_RATIO       1.5f                            //正常指令上限的倍数
 #define MG6012_OVER_CNT         50U                             //持续 50ms 判定疯转
-#define MG6012_STALL_SPEED      2.0f                            //rad/s，低于此值视为不转
-#define MG6012_STALL_CURRENT    (GIMBAL_PITCH_SPEED_OUT_MAX * 0.8f)  //iq 指令饱和阈值
-#define MG6012_STALL_ANGLE      0.20f                           //rad，位置误差阈值(约11.5°)
-#define MG6012_STALL_CNT        300U                            //持续 300ms 判定堵转
+#define MG6012_STALL_SPEED      0.30f                           //输出轴 rad/s，低于此值视为不转
+#define MG6012_STALL_CURRENT    (GIMBAL_PITCH_SPEED_OUT_MAX * 0.85f) //iq 指令饱和阈值
+#define MG6012_STALL_ANGLE      0.30f                           //rad，位置误差阈值(约17°)
+#define MG6012_STALL_CNT        600U                            //持续 600ms 判定堵转
 #define MG6012_RECOVER_CNT      300U                            //故障消失 300ms 后解除
 
 extern motor_t MG6012_i8;

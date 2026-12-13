@@ -93,7 +93,7 @@ void DJI3508Control(void)
     }
 }
 
-//打包3个电流值到0x200一帧（小端），第4路填0
+//打包3个电流值到0x200一帧（大端，符合 C620 协议），第4路填0
 void DJI3508Send(QueueHandle_t can_tx_queue)
 {
     if (can_tx_queue == NULL) return;
@@ -109,8 +109,8 @@ void DJI3508Send(QueueHandle_t can_tx_queue)
     {
         uint16_t current = (uint16_t)DJI3508[i].out;
 
-        tx_frame.data[i * 2]     = (uint8_t)(current & 0xFFU);
-        tx_frame.data[i * 2 + 1] = (uint8_t)((current >> 8) & 0xFFU);
+        tx_frame.data[i * 2]     = (uint8_t)((current >> 8) & 0xFFU);
+        tx_frame.data[i * 2 + 1] = (uint8_t)(current & 0xFFU);
     }
 
     tx_frame.data[6] = 0U;

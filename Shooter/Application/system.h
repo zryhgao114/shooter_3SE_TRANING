@@ -96,14 +96,14 @@ extern TaskHandle_t   RemoteTaskHandle;
  * 注意 DM6006 的 MIT 位置字段量程是 ±12.5rad，控制层会自动取最近的一圈。 */
 
 /* pitch 机械限位（度，相对 GIMBAL_PITCH_ZERO_POINT） */
-#define GYMBA_PITCH_MIN_DEG         (-6.0f)
+#define GYMBA_PITCH_MIN_DEG         (-15.0f)
 #define GYMBA_PITCH_MAX_DEG         (37.5f)
 #define GYMBA_PITCH_TRIP_MARGIN_DEG 2.0f
 
 /* yaw 堵转 */
-#define GYMBA_YAW_STALL_ERR_RAD     0.30f
+#define GYMBA_YAW_STALL_ERR_RAD     0.50f
 #define GYMBA_YAW_STALL_SPEED_RAD   0.25f
-#define GYMBA_YAW_STALL_MS          250U
+#define GYMBA_YAW_STALL_MS          500U
 
 /* 退出堵转锁存 */
 #define GYMBA_YAW_CENTER_STICK      0.15f
