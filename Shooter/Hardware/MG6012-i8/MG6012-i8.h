@@ -17,15 +17,15 @@
 #define GIMBAL_PITCH_CONTROL_MODE     MODE_TORQUE
 
 //位置环输出的是目标转速(rad/s)
-#define GIMBAL_PITCH_POS_KP           25.0f
+#define GIMBAL_PITCH_POS_KP           2.0f
 #define GIMBAL_PITCH_POS_KI           0.0f
 #define GIMBAL_PITCH_POS_KD           0.0f
 #define GIMBAL_PITCH_POS_OUT_MAX      12.0f
 #define GIMBAL_PITCH_POS_INT_MAX      5.0f
 
 //速度环输出的是力矩电流 iq(-2048~2048)
-#define GIMBAL_PITCH_SPEED_KP         80.0f
-#define GIMBAL_PITCH_SPEED_KI         0.5f
+#define GIMBAL_PITCH_SPEED_KP         2.0f
+#define GIMBAL_PITCH_SPEED_KI         0.0f
 #define GIMBAL_PITCH_SPEED_KD         0.0f
 #define GIMBAL_PITCH_SPEED_OUT_MAX    2000.0f
 #define GIMBAL_PITCH_SPEED_INT_MAX    4000.0f
@@ -37,6 +37,8 @@
 #define MG6012_ENC2RAD          (2.0f * MG6012_PI / 65536.0f)   //16位编码器 -> rad
 
 //瓴控指令字
+#define LK_CMD_RUN              0x88U   //电机运行/使能（V2.35）
+#define LK_CMD_CLEAR_ERROR      0x9BU   //清除电机错误标志
 #define LK_CMD_TORQUE           0xA1U   //转矩闭环
 #define LK_CMD_MULTI_TURN       0xA4U   //多圈位置闭环（内部位置环）
 #define LK_CMD_READ_STATE       0x9CU   //读状态2
@@ -62,6 +64,7 @@ extern motor_t MG6012_i8;
 void MGMotorInit(motor_t *motor);
 void MG6012_i8Motor_ParaHandle(motor_t *mot, uint8_t adata[]);
 void MG6012_i8Enable(QueueHandle_t can_tx_queue);
+void MG6012_i8ClearError(QueueHandle_t can_tx_queue);
 static float MG6012_WrapPi(float angle);
 void MG6012_i8Control(void);
 void MG6012_i8Send(QueueHandle_t can_tx_queue);

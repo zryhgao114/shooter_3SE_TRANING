@@ -42,6 +42,7 @@ static uint32_t    s_pitch_fc_last;
 static TickType_t  s_yaw_fc_tick;
 static TickType_t  s_pitch_fc_tick;
 static TickType_t  s_last_enable;
+static TickType_t  s_pitch_enable_tick;
 
 static float YawWrapPi(float angle)
 {
@@ -141,9 +142,12 @@ void Gymba_Init(void)
     Gymba_ResetRuntime();
 
     DM6006Enable(CAN_Instance[GIMBAL_YAW_CAN_INDEX].tx_queue);
+    /* 先清错再使能：LK 上电瞬间可能已锁存欠压/过流，0x88 会被拒 */
+    MG6012_i8ClearError(CAN_Instance[GIMBAL_PITCH_CAN_INDEX].tx_queue);
     MG6012_i8Enable(CAN_Instance[GIMBAL_PITCH_CAN_INDEX].tx_queue);
 
     s_last_enable = xTaskGetTickCount();
+    s_pitch_enable_tick = s_last_enable;
     vTaskDelay(pdMS_TO_TICKS(10));
 }
 
@@ -174,6 +178,22 @@ void Gymba_Run(void)
     {
         s_last_enable = now;
         DM6006Enable(CAN_Instance[GIMBAL_YAW_CAN_INDEX].tx_queue);
+    }
+
+    /* MG6012 上电/初始化比主控慢，一次性 0x88 很容易丢；反馈没回来之前
+     * 每 500ms 补一次清错 + 使能，等电机就绪后自动接上 */
+    if (!pitch_fb)
+    {
+        if ((TickType_t)(now - s_pitch_enable_tick) >= pdMS_TO_TICKS(GYMBA_MG_ENABLE_PERIOD_MS))
+        {
+            s_pitch_enable_tick = now;
+            MG6012_i8ClearError(CAN_Instance[GIMBAL_PITCH_CAN_INDEX].tx_queue);
+            MG6012_i8Enable(CAN_Instance[GIMBAL_PITCH_CAN_INDEX].tx_queue);
+        }
+    }
+    else
+    {
+        s_pitch_enable_tick = now;
     }
 
     if (!g_gymba_state.active)
@@ -283,13 +303,9 @@ void Gymba_Run(void)
             {
                 DM6006.targetangle -= stick * g_gymba_state.yaw_rate_rad_s * GYMBA_PERIOD_S;
 
-                /* 绝对守卫；实测越界时把区间扩到实测角，避免回落时回弹 */
-                float lo = -GYMBA_YAW_TARGET_LIMIT_RAD;
-                float hi =  GYMBA_YAW_TARGET_LIMIT_RAD;
-                if (DM6006.realangle > hi) hi = DM6006.realangle;
-                if (DM6006.realangle < lo) lo = DM6006.realangle;
-                if (DM6006.targetangle > hi) DM6006.targetangle = hi;
-                if (DM6006.targetangle < lo) DM6006.targetangle = lo;
+                /* 不限制 yaw 绝对角度：目标角可以连续累加。
+                 * DM6006Control 内部用 wrap_pi 取最近的一圈，目标超过
+                 * ±12.5rad 的协议量程时仍按最近目标跟随，实现 360° 连续旋转。 */
 
                 const float yaw_err = YawWrapPi(DM6006.targetangle - DM6006.realangle);
 

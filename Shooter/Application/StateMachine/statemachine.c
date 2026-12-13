@@ -58,22 +58,29 @@ void StateUpdate(void)
         default:         state.rc_state = LOCKED;
                          State_ForceStop(); break;
         }
-        //发射状态判断
+        //发射状态判断：左拨 s1 上1=STOP，中2=READY，下3=PUSH
         if (state.rc_state == FINE)
         {
-            state.shoot_state = READY;
-            state.shoot_speed = READY_SHOOT_SPEED;
+            if (now.rc.s1 == RC_SW_DOWN)
+            {
+                state.shoot_state = PUSH;
+                state.shoot_speed = PUSH_SHOOT_SPEED;
+            }
+            else if (now.rc.s1 == RC_SW_MID)
+            {
+                state.shoot_state = READY;
+                state.shoot_speed = READY_SHOOT_SPEED;
+            }
+            else
+            {
+                state.shoot_state = STOP;
+                state.shoot_speed = 0.0f;
+            }
         }
         else if (state.rc_state == ROUGH)
         {
             state.shoot_state = STOP;
             state.shoot_speed = 0.0f;
-        }
-
-        if(state.shoot_state == READY && now.rc.s1 == RC_SW_MID)
-        {
-            state.shoot_state = PUSH;
-            state.shoot_speed = PUSH_SHOOT_SPEED;
         }
     }
 }

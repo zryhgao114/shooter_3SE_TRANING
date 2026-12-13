@@ -15,7 +15,7 @@
  *
  * yaw 内部状态：
  *   RELEASED  未接管/掉线/上锁，零力矩
- *   POSITION  正常定位，目标角有 ±YAW_TARGET_LIMIT_RAD 守卫
+ *   POSITION  正常定位，目标角不设绝对上限，可 360° 连续旋转
  *   STALL     堵转锁存，零力矩；摇杆回中或反向推解除
  */
 typedef enum

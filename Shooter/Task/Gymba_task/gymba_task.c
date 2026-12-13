@@ -4,6 +4,7 @@
 #include "gymba_task.h"
 #include "system.h"
 #include "Gymba_state.h"
+#include "MG6012-i8.h"
 
 void GymbaTask(void *argument)
 {
@@ -27,7 +28,7 @@ void GymbaTask(void *argument)
         }
 
         Gymba_Run();
-
+       
         vTaskDelay(pdMS_TO_TICKS(1));
     }
 }

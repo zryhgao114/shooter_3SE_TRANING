@@ -86,8 +86,8 @@ void MG6012_i8Motor_ParaHandle(motor_t *mot, uint8_t adata[])
     mot->realrotationrate = (float)speed_dps * MG6012_DEG2RAD * (float)mot->dir;
 }
 
-/* 让 LK 驱动器进入转矩闭环（iq=0，不发力），随后由正常 Control 接管。
- * 不依赖 0x88，也不会像 0x80 那样让电机自由。 */
+/* 先发 0x88 让驱动器从关闭状态进入运行，再发 0xA1 iq=0 进入转矩闭环。
+ * V2.35：0x88 = 电机运行/使能，0xA1 = 转矩闭环；0x88 不是置零。 */
 void MG6012_i8Enable(QueueHandle_t can_tx_queue)
 {
     if (can_tx_queue == NULL) return;
@@ -98,7 +98,29 @@ void MG6012_i8Enable(QueueHandle_t can_tx_queue)
     frame.id = MG6012_i8.CAN_id;
     frame.is_extended = 0;
     frame.dlc = 8U;
-    frame.data[0] = LK_CMD_TORQUE;   /* 0xA1，data[1..7]=0 => iq=0 */
+
+    /* 1. 电机运行命令 0x88 */
+    frame.data[0] = LK_CMD_RUN;
+    (void)xQueueSend(can_tx_queue, &frame, 0U);
+
+    /* 2. 转矩闭环，iq=0，不发力 */
+    frame.data[0] = LK_CMD_TORQUE;
+    (void)xQueueSend(can_tx_queue, &frame, 0U);
+}
+
+/* 清除电机错误标志（0x9B）。LK 上电瞬间欠压/过流锁存后，只发 0x88 是使能不上的，
+ * 必须先清错；错误未消失时驱动器不会清，重复发也安全。 */
+void MG6012_i8ClearError(QueueHandle_t can_tx_queue)
+{
+    if (can_tx_queue == NULL) return;
+
+    CAN_TxFrame_t frame;
+    memset(&frame, 0, sizeof(frame));
+
+    frame.id = MG6012_i8.CAN_id;
+    frame.is_extended = 0;
+    frame.dlc = 8U;
+    frame.data[0] = LK_CMD_CLEAR_ERROR;
 
     (void)xQueueSend(can_tx_queue, &frame, 0U);
 }
@@ -155,15 +177,17 @@ void MG6012_i8Control(void)
         //没有外部PID：用电机自带的多圈位置环
         int32_t target_deg_x100 = (int32_t)((mot->targetangle * (float)mot->dir) * MG6012_RAD2DEG * 100.0f);
         uint32_t angle_u = (uint32_t)target_deg_x100;
+        uint16_t max_speed = (uint16_t)MG6012_MAX_SPEED_DPS;
 
         mot->can_txframe.data[0] = (uint8_t)LK_CMD_MULTI_TURN;
         mot->can_txframe.data[1] = 0x00U;
-        mot->can_txframe.data[2] = (uint8_t)(angle_u & 0xFFU);
-        mot->can_txframe.data[3] = (uint8_t)((angle_u >> 8) & 0xFFU);
-        mot->can_txframe.data[4] = (uint8_t)((angle_u >> 16) & 0xFFU);
-        mot->can_txframe.data[5] = (uint8_t)((angle_u >> 24) & 0xFFU);
-        mot->can_txframe.data[6] = (uint8_t)((MG6012_MAX_SPEED_DPS >> 8) & 0xFFU);
-        mot->can_txframe.data[7] = (uint8_t)(MG6012_MAX_SPEED_DPS & 0xFFU);
+        /* V2.35：DATA[2..3] = maxSpeed，DATA[4..7] = angleControl */
+        mot->can_txframe.data[2] = (uint8_t)(max_speed & 0xFFU);
+        mot->can_txframe.data[3] = (uint8_t)((max_speed >> 8) & 0xFFU);
+        mot->can_txframe.data[4] = (uint8_t)(angle_u & 0xFFU);
+        mot->can_txframe.data[5] = (uint8_t)((angle_u >> 8) & 0xFFU);
+        mot->can_txframe.data[6] = (uint8_t)((angle_u >> 16) & 0xFFU);
+        mot->can_txframe.data[7] = (uint8_t)((angle_u >> 24) & 0xFFU);
         mot->out = 0;
         return;
     }
@@ -186,13 +210,13 @@ void MG6012_i8Control(void)
     uint16_t iq_u = (uint16_t)iq;
     mot->out = iq;
 
-    //4. 打包 0xA1 转矩帧
+    //4. 打包 0xA1 转矩帧（V2.35：DATA[4..5] = iqControl）
     mot->can_txframe.data[0] = (uint8_t)LK_CMD_TORQUE;
-    mot->can_txframe.data[1] = 0x00U;                   //控制字
-    mot->can_txframe.data[2] = (uint8_t)(iq_u & 0xFFU);
-    mot->can_txframe.data[3] = (uint8_t)((iq_u >> 8) & 0xFFU);
-    mot->can_txframe.data[4] = 0x00U;
-    mot->can_txframe.data[5] = 0x00U;
+    mot->can_txframe.data[1] = 0x00U;
+    mot->can_txframe.data[2] = 0x00U;
+    mot->can_txframe.data[3] = 0x00U;
+    mot->can_txframe.data[4] = (uint8_t)(iq_u & 0xFFU);
+    mot->can_txframe.data[5] = (uint8_t)((iq_u >> 8) & 0xFFU);
     mot->can_txframe.data[6] = 0x00U;
     mot->can_txframe.data[7] = 0x00U;
 }

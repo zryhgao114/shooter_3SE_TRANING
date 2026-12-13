@@ -2,12 +2,15 @@
 #include "system.h"
 #include "fdcan.h"
 #include "portmacro.h"
+#include "task.h"
 #include "DJI3508.h"
 #include "DM4310.h"
 #include "DM6006.h"
 #include "MG6012-i8.h"
 
 #include <string.h>
+
+#define CAN_RECOVER_COOLDOWN_MS  100U
 
 /* 内部辅助函数（原先误放在 can.h 里声明为 static，导致每个包含者都出现"已声明未定义"） */
 static void CAN_Register(void);
@@ -22,6 +25,9 @@ CAN_Instance_t   CAN_Instance[CAN_COUNT];
 QueueSetHandle_t        CAN_Queue = NULL;
 
 volatile uint32_t g_can_start_error = 0U;
+
+/* 每路总线上一次 bus-off 恢复的时刻，0 表示当前不在 bus-off */
+static TickType_t s_can_recover_tick[CAN_COUNT];
 
 void CANInit(void)
 {
@@ -139,6 +145,44 @@ static void CAN_Fliter(FDCAN_HandleTypeDef *hfdcan)
     HAL_FDCAN_ConfigGlobalFilter(hfdcan, FDCAN_REJECT, FDCAN_REJECT, FDCAN_REJECT_REMOTE, FDCAN_REJECT_REMOTE);
 }
 
+/* bus-off 恢复：CAN1 上只有 MG6012 一个节点，电机未上电/未初始化时周期帧没有 ACK，
+ * TEC 很快到 255 进入 bus-off（自动重传同样会失败，也会累计 TEC）。
+ * 这里按 100ms 冷却做 Stop/Start，电机就绪后自动恢复通信；
+ * 滤波器配置在消息 RAM 里，Stop/Start 不会丢，不需要重新配。 */
+static void CAN_RecoverBusOff(void)
+{
+    const TickType_t now = xTaskGetTickCount();
+
+    for (uint32_t i = 0U; i < CAN_COUNT; ++i)
+    {
+        FDCAN_ProtocolStatusTypeDef status;
+
+        if (CAN_Instance[i].can == NULL)
+        {
+            continue;
+        }
+        if (HAL_FDCAN_GetProtocolStatus(CAN_Instance[i].can, &status) != HAL_OK)
+        {
+            continue;
+        }
+
+        if (status.BusOff == 0U)
+        {
+            s_can_recover_tick[i] = 0U;
+            continue;
+        }
+        if ((s_can_recover_tick[i] != 0U) &&
+            ((TickType_t)(now - s_can_recover_tick[i]) < pdMS_TO_TICKS(CAN_RECOVER_COOLDOWN_MS)))
+        {
+            continue;
+        }
+
+        s_can_recover_tick[i] = now;
+        (void)HAL_FDCAN_Stop(CAN_Instance[i].can);
+        (void)HAL_FDCAN_Start(CAN_Instance[i].can);
+    }
+}
+
 void CAN_Tx(void)
 {
     CAN_TxFrame_t frame;
@@ -147,6 +191,8 @@ void CAN_Tx(void)
     {
         return;
     }
+
+    CAN_RecoverBusOff();
 
     QueueSetMemberHandle_t ready = xQueueSelectFromSet(CAN_Queue, pdMS_TO_TICKS(TASK_TRANSMIT_PERIOD_MS));
 

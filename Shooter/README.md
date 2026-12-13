@@ -1,4 +1,4 @@
-# Shooter 固件：代码结构与数据流
+# Shooter 固件：代码结构，数据流，状态映射
 
 > 目标 MCU：STM32H723VGTx  
 > RTOS：FreeRTOS（1 kHz tick）  
@@ -211,10 +211,16 @@ FDCAN RX IRQ
 | 遥控掉线 | `LOCKED` | `STOP` | 全部 0（`State_ForceStop`） |
 | 双上保护 / 电机 protect | `PROTECT` | `STOP` | 全部 0 |
 | 未解锁 `armed==0` | `LOCKED` | `STOP` | 全部 0 |
-| s2 中档 | `ROUGH` | `STOP` | 云台 ROUGH 速度 |
-| s2 下档 | `FINE` | `READY` | 云台 FINE 速度 |
-| FINE 且 s1 中档 | `FINE` | `PUSH` | 云台 FINE 速度 + 发射 PUSH 速度 |
-| s2 上档（default） | `LOCKED` | `STOP` | 全部 0 |
+| s2 中档(2) | `ROUGH` | `STOP` | 云台 ROUGH 速度 |
+| s2 下档(3) + s1 中档(2) | `FINE` | `READY` | 云台 FINE 速度 + 摩擦轮 2000 rpm |
+| s2 下档(3) + s1 下档(3) | `FINE` | `PUSH` | 云台 FINE 速度 + 摩擦轮 5000 rpm |
+| s2 下档(3) + s1 上档(1) | `FINE` | `STOP` | 云台 FINE 速度，发射停止 |
+| s2 上档(1)（default） | `LOCKED` | `STOP` | 全部 0 |
+
+- `armed`：右拨 s2 在中档(2)或下档(3) 一次置 1；中档=ROUGH、下档=FINE，上档=LOCKED。
+- 左拨 s1：上档(1)=STOP，中档(2)=READY，下档(3)=PUSH。
+- 双上保护：s1、s2 同时在上档(1) 时 `protect=1`、`armed=0`。
+- DR16 原始帧里 s1=右拨、s2=左拨，原始开关值是 1上/3中/2下；`RemoteDecode` 先归一化为 1上/2中/3下，再交换为逻辑 s1=左拨、s2=右拨。
 
 要点：
 
@@ -231,12 +237,12 @@ yaw 内部状态：
 | 状态 | 行为 |
 |---|---|
 | `RELEASED` | 未接管 / 掉线 / 上锁，`DM6006Release()` 零力矩 |
-| `POSITION` | 摇杆积分目标角，±11 rad 守卫，正常位置环 |
+| `POSITION` | 摇杆积分目标角，不设绝对角度上限，可 360° 连续旋转 |
 | `STALL` | 堵转锁存，零力矩；回中 150 ms 或反向推解除 |
 
 - 目标角：`targetangle -= stick * rate * 1ms`；
 - 堵转判据：误差 > 0.30 rad、转速 < 0.25 rad/s，持续 250 ms；
-- 目标角守卫 ±11 rad（DM MIT 位置量程 ±12.5 rad）；
+- yaw 不限制绝对角度；`DM6006Control` 用 `wrap_pi` 取最近的一圈，目标超过 ±12.5 rad 的协议量程时仍按最近目标跟随；
 - 进入 STALL 后目标锚回实测角，误差立即归零。
 
 ### 6.3 云台 pitch：双层保护
@@ -250,14 +256,36 @@ yaw 内部状态：
 
 | 状态 | 摩擦轮 | 拨盘 |
 |---|---|---|
-| `READY` | 慢速待机，默认 1500 rpm | 保持位置 |
-| `PUSH` | 按 20 rad/s² 斜坡加速到 4300 rpm | 到速 95% 且上一格到位才拨 |
+| `READY` | 慢速待机，默认 2000 rpm | 保持位置 |
+| `PUSH` | 按 20 rad/s² 斜坡加速到 5000 rpm | 到速 95% 且上一格到位才拨 |
 | `STOP/BLOCK` | 释放 | 释放 |
 
 - PUSH 的拨弹条件：`mode==PUSH`、摩擦轮实际转速 ≥ 95% 目标、上一格误差 < 0.25 rad；
 - 每拨一格 `targetangle += 60°`；
 - 方向自检：目标为正、实测持续为负 100 ms → `dir_fault_mask`，停轮；进入 STOP/BLOCK 的那一拍清故障位；
 - 拨盘“到位”判断使用 `ShootWrapPi()` 回绕，避免累计多圈后 `target - real` 超过 π 导致永久不满足。
+
+### 6.5 遥控器拨杆速查（左 S1 / 右 S2）
+
+> 物理位置：**左拨杆 = S1，右拨杆 = S2**。DR16 原始帧里两者是反的，`RemoteDecode()` 已经交换过，这里说的都是交换后的项目逻辑值：1=上、2=中、3=下。
+
+**右拨 S2 决定云台档位；左拨 S1 只在 FINE 档决定发射。**
+
+| | S1 上(1) | S1 中(2) | S1 下(3) |
+|---|---|---|---|
+| **S2 上(1)** | `PROTECT`（双上保护），全部零输出 | `LOCKED`，全部零输出 | `LOCKED`，全部零输出 |
+| **S2 中(2)** | `ROUGH` + `STOP` | `ROUGH` + `STOP` | `ROUGH` + `STOP` |
+| **S2 下(3)** | `FINE` + `STOP` | `FINE` + `READY` | `FINE` + `PUSH` |
+
+- 云台：`ROUGH` 摇杆满行程 yaw 3.0 rad/s、pitch 2.0 rad/s；`FINE` yaw 2.0 rad/s、pitch 1.0 rad/s（`system.h`）。
+- 摇杆：右摇杆横向 `ch0` → yaw，右摇杆纵向 `ch1` → pitch；左摇杆 `ch2/ch3` 当前未使用；死区 10、满行程 660。
+- 发射：`READY` 2000 rpm、`PUSH` 5000 rpm（`READY_SHOOT_SPEED` / `PUSH_SHOOT_SPEED`，单位是电机转子 rpm）。
+- 解锁：上电后 `armed=0`，必须把 S2 拨到中档或下档（离开上档）才置 `armed=1`；S2 停在上档时即使已经解锁，`rc_state` 也只是 `LOCKED`。
+- 双上保护：S1、S2 同时在上档 → `protect=1`、`armed=0`，任务层全部 Release；之后必须把 S2 拨回中/下重新解锁。
+- 掉线 100 ms：`online=0`、`armed=0`，拨杆值清回中档，状态回 `LOCKED`。
+- 任一电机 `protect`（DJI3508 / DM4310 / DM6006 / MG6012）也会把 `now.protect` 置 1，整体走 `PROTECT`。
+
+推荐上电顺序：S1 上、S2 上（保持双上保护）→ 主控上电 → S2 拨中解锁（`ROUGH`）→ 需要发射时 S2 拨下（`FINE`），再用 S1 选 STOP / READY / PUSH。
 
 ---
 
@@ -318,14 +346,14 @@ targetangle
   → target_speed
   → 速度 PID
   → target_iq
-  → 0xA1 转矩帧（data[2..3] = iq 小端）
+  → 0xA1 转矩帧（data[4..5] = iq 小端，data[1..3]=0）
   → 0x141
 ```
 
 - 反馈：0x141，命令字 0xA1 / 0xA4 / 0x9C；
-- `MG6012_i8Enable()`：发一帧 iq=0 的 0xA1；
+- `MG6012_i8Enable()`：先发 0x88 电机运行，再发一帧 iq=0 的 0xA1；
 - `MG6012_i8Release()`：PID 复位 + 0xA1 零 iq；
-- 没有外部 PID 时退回 0xA4 内部位置环（当前工程 PID 已绑定，不会走这条路）；
+- 没有外部 PID 时退回 0xA4 内部位置环（data[2..3]=maxSpeed，data[4..7]=angle；当前工程 PID 已绑定，不会走这条路）；
 - `MG6012_Judge()`：超速 / 堵转 → `protect=1`。
 
 ### 7.5 保护链
@@ -394,7 +422,7 @@ targetangle
 ### 10.1 只改 `Application/system.h`
 
 - 云台快慢：`ROUGH/FINE_GYMBA_YAW_SPEED`、`ROUGH/FINE_GYMBA_PITCH_SPEED`；
-- 云台限位：`GYMBA_PITCH_MIN_DEG/MAX_DEG`、`GYMBA_PITCH_TRIP_MARGIN_DEG`、`GYMBA_YAW_TARGET_LIMIT_RAD`；
+- 云台限位：`GYMBA_PITCH_MIN_DEG/MAX_DEG`、`GYMBA_PITCH_TRIP_MARGIN_DEG`；yaw 不设绝对角度限制；
 - 堵转/回中：`GYMBA_YAW_STALL_*`、`GYMBA_YAW_CENTER_*`；
 - 发射速度：`READY_SHOOT_SPEED`、`PUSH_SHOOT_SPEED`（rpm）；
 - 发射斜坡/拨弹：`SHOOT_FRIC_RAMP_RAD_S2`、`SHOOT_FRIC_READY_RATIO`、`SHOOT_STIR_*`；

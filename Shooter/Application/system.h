@@ -84,16 +84,16 @@ extern TaskHandle_t   RemoteTaskHandle;
 
 /* ---- 云台：ROUGH=快，FINE=慢；单位 rad/s（摇杆满行程对应的目标角速度） ---- */
 #define ROUGH_GYMBA_YAW_SPEED       3.0f
-#define FINE_GYMBA_YAW_SPEED        0.6f
-#define ROUGH_GYMBA_PITCH_SPEED     1.0f
-#define FINE_GYMBA_PITCH_SPEED      0.2f
+#define FINE_GYMBA_YAW_SPEED        2.0f
+#define ROUGH_GYMBA_PITCH_SPEED     2.0f
+#define FINE_GYMBA_PITCH_SPEED      1.0f
 
 #define GYMBA_PERIOD_S              0.001f
 #define GYMBA_RC_STICK_MAX          660.0f
 #define GYMBA_RC_STICK_DEADZONE     10
 
-/* yaw 目标角硬边界（DM MIT 位置量程 ±12.5rad，留余量） */
-#define GYMBA_YAW_TARGET_LIMIT_RAD  11.0f
+/* yaw 不做绝对角度限制：目标角可连续累加，实现 360° 及以上旋转。
+ * 注意 DM6006 的 MIT 位置字段量程是 ±12.5rad，控制层会自动取最近的一圈。 */
 
 /* pitch 机械限位（度，相对 GIMBAL_PITCH_ZERO_POINT） */
 #define GYMBA_PITCH_MIN_DEG         (-6.0f)
@@ -113,10 +113,12 @@ extern TaskHandle_t   RemoteTaskHandle;
 /* 反馈超时 / DM 补使能周期 */
 #define GYMBA_FB_TIMEOUT_MS         20U
 #define GYMBA_DM_ENABLE_PERIOD_MS   500U
+/* MG6012 上电比主控慢，反馈没回来之前按这个周期补 0x9B 清错 + 0x88 使能 */
+#define GYMBA_MG_ENABLE_PERIOD_MS   500U
 
 /* ---- 发射：READY=慢速待机，PUSH=加速到稳定；单位：电机转子 rpm ---- */
-#define READY_SHOOT_SPEED           1500.0f
-#define PUSH_SHOOT_SPEED            4300.0f
+#define READY_SHOOT_SPEED           2000.0f
+#define PUSH_SHOOT_SPEED            5000.0f
 
 #define SHOOT_PERIOD_S              0.001f
 #define SHOOT_FRIC_RAMP_RAD_S2      20.0f       /* 摩擦轮升降速斜坡，rad/s² */

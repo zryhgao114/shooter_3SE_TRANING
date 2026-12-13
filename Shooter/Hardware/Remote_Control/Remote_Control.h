@@ -12,10 +12,13 @@
 #define RC_CH_VALUE_MAX      1684
 #define RC_CH_VALUE_OFFSET   1024
 
-/* 拨杆：1 上，3 中，2 下 */
+/* 逻辑拨杆值：1 上，2 中，3 下。
+ * RemoteDecode 已把 DR16 原始值（1 上 / 3 中 / 2 下）归一化为 1/2/3。
+ * 右拨 = s2：上1 LOCKED / 中2 ROUGH / 下3 FINE（中/下档均可 armed）
+ * 左拨 = s1：上1 STOP / 中2 READY / 下3 PUSH */
 #define RC_SW_UP             1U
-#define RC_SW_MID            3U
-#define RC_SW_DOWN           2U
+#define RC_SW_MID            2U
+#define RC_SW_DOWN           3U
 
 /* 键盘位 */
 #define RC_KEY_W      (1U << 0)
