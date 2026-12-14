@@ -241,13 +241,13 @@ yaw 内部状态：
 | `STALL` | 堵转锁存，零力矩；回中 150 ms 或反向推解除 |
 
 - 目标角：`targetangle -= stick * rate * 1ms`；
-- 堵转判据：误差 > 0.30 rad、转速 < 0.25 rad/s，持续 250 ms；
+- 堵转判据：误差 > 0.50 rad、转速 < 0.25 rad/s，持续 500 ms；
 - yaw 不限制绝对角度；`DM6006Control` 用 `wrap_pi` 取最近的一圈，目标超过 ±12.5 rad 的协议量程时仍按最近目标跟随；
 - 进入 STALL 后目标锚回实测角，误差立即归零。
 
 ### 6.3 云台 pitch：双层保护
 
-1. **命令侧 clamp**：`[-6.0°, +37.5°]`（`system.h` 可调）；
+1. **命令侧 clamp**：`[-15.0°, +37.5°]`（`system.h` 可调）；
 2. **反馈侧跳闸**：实测角超过限位外侧 2° → `pitch_trip`，立即 `MG6012_i8Release()`；回到精确限位内才解除。
 
 另外两轴都有 20 ms 反馈超时：`FrameCounter` 不再变化就视为掉线并释放。
@@ -297,7 +297,7 @@ yaw 内部状态：
 targetrotationrate (rad/s，输出轴)
   → DJI3508Control()：速度 PID
   → out = 电流指令（-16000 ~ +16000）
-  → DJI3508Send()：3 个 int16 小端打包进 0x200
+  → DJI3508Send()：3 个 int16 大端打包进 0x200
   → C620 ×3
 ```
 
@@ -314,7 +314,7 @@ targetangle
   → target_speed
   → 速度 PID
   → target_torque
-  → MIT 帧（p=pos, v=0, kp=0, kd=0, t=torque）
+  → MIT 帧（p=pos, v=target_speed, kp=0, kd=0, t=torque）
   → 0x07
 ```
 
@@ -460,10 +460,10 @@ dm_mcV610.axf - 0 Error(s), 0 Warning(s)
 ## 12. 已知限制 / 注意事项
 
 1. **`UARTTransmit` 任务未创建**：`uart_transmit.c` 只定义了 3 个队列，`UARTinit()` 也被注释；UART 发送功能目前是预留。
-2. **`Hardware/CBoardIMU/IMU.c`、`Hardware/UART/uart.c` 为空文件**；`BombSupply` 仅有占位实现。使用这些功能前需要补齐。
+2. **`Hardware/CBoardIMU/IMU.c` 和 `IMU.h` 均为空**，当前未实现 IMU 姿态解算，也没有世界坐标系下的云台姿态稳定控制。`Hardware/UART/uart.c` 为空文件，`BombSupply` 仅有占位实现。使用这些功能前需要补齐。
 3. **`qp/` 未加入工程**：当前固件使用 FreeRTOS，QP/C 只是目录残留。
 4. **DM4310 的 `0x108` / `0x018`** 需要和电机上位机里的 CAN ID / Master ID 对应；如果反馈收不到，先核对这两个值。
-5. **pitch 限位是保守值**（-6°~+37.5°），首次上机必须实测上下机械挡块后再决定是否收紧。
+5. **pitch 限位是保守值**（-15°~+37.5°），首次上机必须实测上下机械挡块后再决定是否收紧。
 6. **1 ms 固定 `dt`**：`Gymba_Run` / `Shoot_Run` 里的积分和斜坡都按 1 ms 计算；任务实际周期受调度影响，会有少量抖动。
 7. **遥控快照 10 ms 更新、状态机 1 ms 使用**：同一帧遥控数据会被状态机复用约 10 次，这是正常设计；掉线判定在 `Remote_Update` 里。
 8. **CAN 队列满会丢帧**：`xQueueSend(..., 0)` 不等待；发送频率过高时需要加深队列。
