@@ -11,14 +11,17 @@
 #include "shoot_task.h"
 #include "Remote_task.h"
 #include "task_decision.h"
+#include "RM_studio_task.h"
+#include "RM_Studio.h"
+#include "Data_Collect.h"
 
 /* 任务句柄（与 system.h 中的 extern 声明一一对应） */
-TaskHandle_t GymbaTaskHandle    = NULL;
-TaskHandle_t ShootTaskHandle    = NULL;
-TaskHandle_t CANTransmitHandle  = NULL;
-TaskHandle_t UARTTransmitHandle = NULL;
-TaskHandle_t DecisionTaskHandle = NULL;
-TaskHandle_t RemoteTaskHandle   = NULL;
+TaskHandle_t GymbaTaskHandle       = NULL;
+TaskHandle_t ShootTaskHandle       = NULL;
+TaskHandle_t CANTransmitHandle     = NULL;
+TaskHandle_t DecisionTaskHandle    = NULL;
+TaskHandle_t RemoteTaskHandle      = NULL;
+TaskHandle_t RM_StudioTaskHandle   = NULL;
 
 /*
  * 由 freertos.c 中的 osThreadDef(defaultTask, TaskInit, ...) 创建。
@@ -29,21 +32,32 @@ void TaskInit(void const *argument)
 {
     (void)argument;
 
+    #if COLLECET_FLAG == 0
     MX_USB_DEVICE_Init();
     MotorInit();
     CANInit();
-    //UARTinit();
     Remote_Init();
     StateInit();
     Gymba_Init();
     Shoot_Init();
+    RM_StudioBoardInit();
 
-    (void)xTaskCreate(GymbaTask,   "GymbaTask_",   GYMBA_YASK_SIZE,   NULL, GYMBA_YASK_PRIORITY,     &GymbaTaskHandle);
-    (void)xTaskCreate(ShootTask,   "ShootTask_",   SHOOT_TASK_SIZE,   NULL, SHOOT_TASK_PRIORITY,     &ShootTaskHandle);
-    (void)xTaskCreate(CANTransmit, "CANTransmit_", CAN_TRANSMIT_SIZE, NULL, CAN_TRANSMIT_PRIORITY, &CANTransmitHandle);
-    (void)xTaskCreate(RemoteTask,  "RemoteTask_",  REMOTE_TASK_SIZE,  NULL, REMOTE_TASK_PRIORITY,   &RemoteTaskHandle);
-    //(void)xTaskCreate(UARTTransmit, "UARTTransmit_", UART_TRANSMIT_SIZE, NULL, UART_TRANSMIT_PRIORITY, &UARTTransmitHandle);
-    (void)xTaskCreate(DecisionTask, "DecisionTask_", TASK_DECISION_SIZE, NULL, TASK_DECISION_PRIORITY, &DecisionTaskHandle);
+    (void)xTaskCreate(GymbaTask,       "GymbaTask_",      GYMBA_YASK_SIZE,         NULL, GYMBA_YASK_PRIORITY,           &GymbaTaskHandle);
+    (void)xTaskCreate(ShootTask,       "ShootTask_",      SHOOT_TASK_SIZE,         NULL, SHOOT_TASK_PRIORITY,           &ShootTaskHandle);
+    (void)xTaskCreate(CANTransmit,     "CANTransmit_",    CAN_TRANSMIT_SIZE,       NULL, CAN_TRANSMIT_PRIORITY,       &CANTransmitHandle);
+    (void)xTaskCreate(RemoteTask,      "RemoteTask_",     REMOTE_TASK_SIZE,        NULL, REMOTE_TASK_PRIORITY,         &RemoteTaskHandle);
+    (void)xTaskCreate(DecisionTask,    "DecisionTask_",   TASK_DECISION_SIZE,      NULL, TASK_DECISION_PRIORITY,     &DecisionTaskHandle);
+    (void)xTaskCreate(RM_StudioTask,   "RM_StudioTask_",  RM_STUDIOTASK_SIZE,      NULL, RM_STUDIOTASK_PRIORITY,    &RM_StudioTaskHandle);
+
+    #elif COLLECET_FLAG == 1
+    MX_USB_DEVICE_Init();
+    CANInit();
+    RM_StudioBoardInit();
+    DataCollect_Init();
+
+    (void)xTaskCreate(RM_StudioTask,       "RM_StudioTask_",        RM_STUDIOTASK_SIZE,         NULL, RM_STUDIOTASK_PRIORITY,       &RM_StudioTaskHandle);
+    (void)xTaskCreate(DataCollectBenchTask,"DataCollectBenchTask_", DATACOLLECTBENCH_TASK_SIZE, NULL, DATACOLLECTBENCH_TASK_PRIORITY, &DataCollectHandle);
+    #endif
 
     vTaskDelete(NULL);
 }

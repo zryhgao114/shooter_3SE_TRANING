@@ -36,11 +36,11 @@ void MGMotorInit(motor_t *motor)
 
     PID_Init(motor->positionPID,
              GIMBAL_PITCH_POS_KP, GIMBAL_PITCH_POS_KI, GIMBAL_PITCH_POS_KD,
-             GIMBAL_PITCH_POS_OUT_MAX, GIMBAL_PITCH_POS_INT_MAX);   //out_max, int_max
+             GIMBAL_PITCH_POS_OUT_MAX, GIMBAL_PITCH_POS_INT_MAX, GIMBAL_PITCH_POS_FILTER_PARAM);   //out_max, int_max
 
     PID_Init(motor->speedPID,
              GIMBAL_PITCH_SPEED_KP, GIMBAL_PITCH_SPEED_KI, GIMBAL_PITCH_SPEED_KD,
-             GIMBAL_PITCH_SPEED_OUT_MAX, GIMBAL_PITCH_SPEED_INT_MAX);
+             GIMBAL_PITCH_SPEED_OUT_MAX, GIMBAL_PITCH_SPEED_INT_MAX, GIMBAL_PITCH_SPEED_FILTER_PARAM);
 
     motor->targetangle = 0.0f;
     motor->targetrotationrate = 0.0f;

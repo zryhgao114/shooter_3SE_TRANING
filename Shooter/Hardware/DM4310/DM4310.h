@@ -36,6 +36,7 @@
 #define DIAL_POS_KD                 0.0f
 #define DIAL_POS_OUT_MAX            20.0f
 #define DIAL_POS_INT_MAX            5.0f
+#define DIAL_POS_FILTER_PARAM       0.3f
 
 //速度环输出的是力矩(N·m)
 #define DIAL_SPEED_KP               2.0f
@@ -43,6 +44,8 @@
 #define DIAL_SPEED_KD               0.0f
 #define DIAL_SPEED_OUT_MAX          10.0f
 #define DIAL_SPEED_INT_MAX          50.0f
+#define DIAL_SPEED_FILTER_PARAM     0.3f
+#
 
 //安全参数——>防堵转和疯转
 #define DM4310_OVER_RATIO       1.5f                            //正常指令上限的倍数

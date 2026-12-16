@@ -1,0 +1,48 @@
+RM Studio MCU standalone v2.5.6 verification
+Date: 2026-08-19
+
+Source baseline:
+- RM Studio V256 boards/common/rm_studio common MCU layer.
+
+Exact source comparison:
+- 31 core headers/sources compared after ignoring added SPDX/license header lines.
+- 25/31 core files are otherwise identical.
+- 6/31 contain standalone-library changes:
+  * include/rm_studio/watch.hpp
+  * src/watch.cpp
+  * include/tune/crc.hpp
+  * src/tune/crc.cpp
+  * include/tune/registry.hpp
+  * src/tune/registry.cpp
+
+Standalone changes verified:
+- Removed project-specific uicrm/DJI board CMake coupling.
+- Removed source dependency on boards/third_party/crc_check.
+- Replaced RM Studio CRC adapter with self-contained compatible CRC16.
+- CRC compatibility checked against the V256 implementation across 1000 generated test vectors: PASS.
+- Tune and Watch linker section boundaries made weak so empty registries link safely.
+- No HAL / BSP / FreeRTOS / CMSIS dependency in include/ or src/ core.
+- No local tools/ directory in the public package.
+
+Host verification for this exact ZIP source tree:
+- Configure: PASS
+- Build with -Wall -Wextra -Wpedantic -Werror: PASS
+- 6/6 CTest cases PASS:
+  * rm_studio_crc
+  * rm_studio_empty_registry
+  * rm_studio_registry
+  * rm_studio_config
+  * rm_studio_protocol
+  * rm_studio_monitor
+- host_minimal example: PASS
+- host output: RM Studio MCU 2.5.6: params=1 watches=1
+
+Target verification boundary:
+- Arm GNU Toolchain was not available in the packaging environment.
+- Therefore STM32/ARM cross-compilation is NOT claimed here.
+- Real UART/USB/Flash/RTOS integration must be verified on the target board.
+
+Documentation:
+- docs/ACTUAL_STATUS_CN.md
+- docs/MIGRATION_FULL_CN.md
+- docs/STM32_INTEGRATION_CHEATSHEET_CN.md

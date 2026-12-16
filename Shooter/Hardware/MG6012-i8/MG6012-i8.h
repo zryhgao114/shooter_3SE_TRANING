@@ -5,30 +5,32 @@
 #include "motor_init.h"
 
 //gimbal pitch
-#define GIMBAL_PITCH_CAN_INDEX        SYSTEM_CAN1_INDEX
-#define GIMBAL_PITCH_MOTOR_MODEL      MOTOR_MG6012
-#define GIMBAL_PITCH_MOTOR_ID         0x01U
-#define GIMBAL_PITCH_TX_ID            (0x140U + GIMBAL_PITCH_MOTOR_ID) 
+#define GIMBAL_PITCH_CAN_INDEX          SYSTEM_CAN1_INDEX
+#define GIMBAL_PITCH_MOTOR_MODEL        MOTOR_MG6012
+#define GIMBAL_PITCH_MOTOR_ID           0x01U
+#define GIMBAL_PITCH_TX_ID              (0x140U + GIMBAL_PITCH_MOTOR_ID) 
 
-#define GIMBAL_PITCH_FEEDBACK_ID      0x141U
-#define GIMBAL_PITCH_MOTOR_MASK       0x1FFFFFF0U
-#define GIMBAL_PITCH_ZERO_POINT       56183U
-#define GIMBAL_PITCH_DIRECTION        1
-#define GIMBAL_PITCH_CONTROL_MODE     MODE_TORQUE
+#define GIMBAL_PITCH_FEEDBACK_ID        0x141U
+#define GIMBAL_PITCH_MOTOR_MASK         0x1FFFFFF0U
+#define GIMBAL_PITCH_ZERO_POINT         56183U
+#define GIMBAL_PITCH_DIRECTION          1
+#define GIMBAL_PITCH_CONTROL_MODE       MODE_TORQUE
 
 //位置环输出的是目标转速(rad/s)（纯 P，速度环负责阻尼）
-#define GIMBAL_PITCH_POS_KP           6.0f
-#define GIMBAL_PITCH_POS_KI           0.0f
-#define GIMBAL_PITCH_POS_KD           0.0f
-#define GIMBAL_PITCH_POS_OUT_MAX      4.0f
-#define GIMBAL_PITCH_POS_INT_MAX      5.0f
+#define GIMBAL_PITCH_POS_KP             6.0f
+#define GIMBAL_PITCH_POS_KI             0.0f
+#define GIMBAL_PITCH_POS_KD             0.0f
+#define GIMBAL_PITCH_POS_OUT_MAX        4.0f
+#define GIMBAL_PITCH_POS_INT_MAX        5.0f
+#define GIMBAL_PITCH_POS_FILTER_PARAM   0.3f
 
 //速度环输出的是力矩电流 iq(-2048~2048)（基于真实输出轴角速度，带抗饱和 KI，最大 I 输出限在 300 iq）
-#define GIMBAL_PITCH_SPEED_KP         120.0f
-#define GIMBAL_PITCH_SPEED_KI         0.12f
-#define GIMBAL_PITCH_SPEED_KD         0.0f
-#define GIMBAL_PITCH_SPEED_OUT_MAX    900.0f
-#define GIMBAL_PITCH_SPEED_INT_MAX    2500.0f
+#define GIMBAL_PITCH_SPEED_KP           120.0f
+#define GIMBAL_PITCH_SPEED_KI           0.12f
+#define GIMBAL_PITCH_SPEED_KD           0.0f
+#define GIMBAL_PITCH_SPEED_OUT_MAX      900.0f
+#define GIMBAL_PITCH_SPEED_INT_MAX      2500.0f
+#define GIMBAL_PITCH_SPEED_FILTER_PARAM 0.3f
 
 //PID参数
 #define MG6012_PI               3.1415926535f

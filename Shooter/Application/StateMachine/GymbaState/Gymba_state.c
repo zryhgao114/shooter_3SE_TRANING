@@ -18,7 +18,7 @@
  *   按 state.rc_state 调 Gymba_Rough() / Gymba_Fine() / Gymba_Release()
  *   每 1ms 调一次 Gymba_Run()
  *
- * Rough/Fine 只把速度写进 g_gymba_state，Run 负责真正的控制。
+ * Rough/Fine 只把角度步长写进 g_gymba_state，Run 负责真正的控制。
  */
 
 /* pitch 限位由 system.h 的“度”参数换算成 rad（模块内部用） */
@@ -74,15 +74,23 @@ static void Gymba_ResetRuntime(void)
     s_yaw_stall_dir  = 0;
 }
 
-/* 快/慢档：把 state 里的速度写进云台结构体 */
+/* 快/慢档：把 state 里的角度步长写进云台结构体 */
 void Gymba_Rough(void)
 {
-    float yaw   = fabsf(state.gymba_yaw_speed);
-    float pitch = fabsf(state.gymba_pitch_speed);
+    // 原速度映射参数（保留注释，已改用角度步长映射）：
+    // float yaw   = fabsf(state.gymba_yaw_speed);
+    // float pitch = fabsf(state.gymba_pitch_speed);
+    float yaw   = fabsf(state.gymba_yaw_angle_step);
+    float pitch = fabsf(state.gymba_pitch_angle_step);
 
     g_gymba_state.mode              = 1U;               /* ROUGH */
-    g_gymba_state.yaw_rate_rad_s    = yaw;
-    g_gymba_state.pitch_rate_rad_s  = pitch;
+    // g_gymba_state.yaw_rate_rad_s    = yaw;
+    // g_gymba_state.pitch_rate_rad_s  = pitch;
+    g_gymba_state.yaw_angle_step_rad    = yaw;
+    g_gymba_state.pitch_angle_step_rad  = pitch;
+
+    DM6006.speedPID->forfeed = ROUGH_GYMBA_YAW_FOR_SPEED;
+    MG6012_i8.speedPID->forfeed = ROUGH_GYMBA_PITCH_FOR_SPEED;
 
     if (!g_gymba_state.active)
     {
@@ -96,12 +104,20 @@ void Gymba_Rough(void)
 
 void Gymba_Fine(void)
 {
-    float yaw   = fabsf(state.gymba_yaw_speed);
-    float pitch = fabsf(state.gymba_pitch_speed);
+    // 原速度映射参数（保留注释，已改用角度步长映射）：
+    // float yaw   = fabsf(state.gymba_yaw_speed);
+    // float pitch = fabsf(state.gymba_pitch_speed);
+    float yaw   = fabsf(state.gymba_yaw_angle_step);
+    float pitch = fabsf(state.gymba_pitch_angle_step);
 
     g_gymba_state.mode              = 0U;               /* FINE */
-    g_gymba_state.yaw_rate_rad_s    = yaw;
-    g_gymba_state.pitch_rate_rad_s  = pitch;
+    // g_gymba_state.yaw_rate_rad_s    = yaw;
+    // g_gymba_state.pitch_rate_rad_s  = pitch;
+    g_gymba_state.yaw_angle_step_rad    = yaw;
+    g_gymba_state.pitch_angle_step_rad  = pitch;
+
+    DM6006.speedPID->forfeed = FINE_GYMBA_YAW_FOR_SPEED;
+    MG6012_i8.speedPID->forfeed = FINE_GYMBA_PITCH_FOR_SPEED;
 
     if (!g_gymba_state.active)
     {
@@ -117,8 +133,11 @@ void Gymba_Release(void)
 {
     g_gymba_state.active           = 0U;
     g_gymba_state.mode             = 0U;
-    g_gymba_state.yaw_rate_rad_s   = 0.0f;
-    g_gymba_state.pitch_rate_rad_s = 0.0f;
+    // 原速度映射参数（保留注释，已改用角度步长映射）：
+    // g_gymba_state.yaw_rate_rad_s   = 0.0f;
+    // g_gymba_state.pitch_rate_rad_s = 0.0f;
+    g_gymba_state.yaw_angle_step_rad   = 0.0f;
+    g_gymba_state.pitch_angle_step_rad = 0.0f;
     g_gymba_state.pitch_trip       = 0U;
     g_gymba_state.yaw_stall        = 0U;
     g_gymba_state.yaw_state        = (uint8_t)YAW_ST_RELEASED;
@@ -246,7 +265,7 @@ void Gymba_Run(void)
         }
         else
         {
-            const float stick = StickNormalize(rc.rc.ch0);
+            const float stick = StickNormalize(rc.rc.ch2);
 
             if (fabsf(stick) <= GYMBA_YAW_CENTER_STICK)
             {
@@ -301,7 +320,11 @@ void Gymba_Run(void)
             }
             else /* YAW_ST_POSITION */
             {
-                DM6006.targetangle -= stick * g_gymba_state.yaw_rate_rad_s * GYMBA_PERIOD_S;
+                // 角度映射：每 1ms 按摇杆归一化值累加角度步长。
+                // 原速度映射（保留注释）：
+                // DM6006.targetangle -= stick * g_gymba_state.yaw_rate_rad_s * GYMBA_PERIOD_S;
+                DM6006.targetangle -= stick * g_gymba_state.yaw_angle_step_rad;
+                DM6006.speedPID->forfeed_param = -stick;
 
                 /* 不限制 yaw 绝对角度：目标角可以连续累加。
                  * DM6006Control 内部用 wrap_pi 取最近的一圈，目标超过
@@ -339,13 +362,19 @@ void Gymba_Run(void)
         /* ---- pitch：命令侧 clamp，闭环只在界内运行 ---- */
         if (pitch_fb && !s_pitch_trip)
         {
+            // 角度映射：每 1ms 按摇杆归一化值累加角度步长。
+            // 原速度映射（保留注释）：
+            // float t = MG6012_i8.targetangle
+            //         + StickNormalize(rc.rc.ch1) * g_gymba_state.pitch_rate_rad_s * GYMBA_PERIOD_S;
             float t = MG6012_i8.targetangle
-                    + StickNormalize(rc.rc.ch1) * g_gymba_state.pitch_rate_rad_s * GYMBA_PERIOD_S;
+                    + StickNormalize(rc.rc.ch1) * g_gymba_state.pitch_angle_step_rad;
+            float f = StickNormalize(rc.rc.ch1);
 
             if (t > GYMBA_PITCH_LIMIT_MAX_RAD) t = GYMBA_PITCH_LIMIT_MAX_RAD;
             if (t < GYMBA_PITCH_LIMIT_MIN_RAD) t = GYMBA_PITCH_LIMIT_MIN_RAD;
 
             MG6012_i8.targetangle = t;
+            MG6012_i8.speedPID->forfeed_param = f;
             MG6012_i8Control();
             g_gymba_state.pitch_target_d = t * RAD2DEG;
         }

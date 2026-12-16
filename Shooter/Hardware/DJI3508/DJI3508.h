@@ -20,6 +20,7 @@
 #define SHOOTER_FRIC_SPEED_KP           15.0f
 #define SHOOTER_FRIC_SPEED_KI           0.1f
 #define SHOOTER_FRIC_SPEED_KD           0.0f
+#define SHOOTER_FILTER_PARAM            0.3f
 #define SHOOTER_FRIC_SPEED_OUT_MAX      16000.0f
 #define SHOOTER_FRIC_SPEED_INT_MAX      30000.0f
 

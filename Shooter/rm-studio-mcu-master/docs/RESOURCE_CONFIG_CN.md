@@ -1,0 +1,23 @@
+# 资源与编译配置
+
+可在编译参数或项目配置头中覆盖：
+
+```text
+RM_STUDIO_ENABLE
+RM_STUDIO_TUNE_ENABLE
+RM_STUDIO_WATCH_ENABLE
+RM_STUDIO_TRACE_ENABLE
+RM_STUDIO_MAX_WATCH
+RM_STUDIO_MAX_TRACE_EVENTS
+RM_STUDIO_RX_BUFFER
+RM_STUDIO_TX_BUFFER
+RM_STUDIO_HEARTBEAT_TIMEOUT_MS
+RM_STUDIO_DEFAULT_BUDGET_BPS
+TUNE_MAX_PARAMS
+TUNE_MAX_FRAME
+TUNE_MAX_SNAPSHOT
+```
+
+当前核心实现不使用动态堆分配；对象可由应用静态构造或 placement-new 到静态内存。
+
+需要注意，`std::array` 缓冲区会直接计入对象 RAM，因此在小 MCU 上应根据实际参数数量、帧长、Watch 数量调整宏，而不是无条件放大。
