@@ -249,8 +249,12 @@ yaw 内部状态：
 | `POSITION` | 摇杆积分目标角，不设绝对角度上限，可 360° 连续旋转 |
 | `STALL` | 堵转锁存，零力矩；回中 150 ms 或反向推解除 |
 
+<<<<<<< HEAD
 - 目标角：每 1 ms 按 `targetangle -= stick * yaw_angle_step` 累加；
 - yaw 速度环前馈：`forfeed_param = -stick`，`forfeed = 当前档位 ROUGH/FINE 前馈值`；
+=======
+- 目标角：`targetangle -= stick * rate * 1ms`；
+>>>>>>> 594ac0328b271b201860af9315fef010a0b809db
 - 堵转判据：误差 > 0.50 rad、转速 < 0.25 rad/s，持续 500 ms；
 - yaw 不限制绝对角度；`DM6006Control` 用 `wrap_pi` 取最近的一圈，目标超过 ±12.5 rad 的协议量程时仍按最近目标跟随；
 - 进入 STALL 后目标锚回实测角，误差立即归零。
@@ -309,7 +313,7 @@ yaw 内部状态：
 targetrotationrate (rad/s，输出轴)
   → DJI3508Control()：速度 PID
   → out = 电流指令（-16000 ~ +16000）
-  → DJI3508Send()：3 个 int16 小端打包进 0x200
+  → DJI3508Send()：3 个 int16 大端打包进 0x200
   → C620 ×3
 ```
 
@@ -326,7 +330,7 @@ targetangle
   → target_speed
   → 速度 PID（含 yaw 前馈与 D 滤波）
   → target_torque
-  → MIT 帧（p=pos, v=0, kp=0, kd=0, t=torque）
+  → MIT 帧（p=pos, v=target_speed, kp=0, kd=0, t=torque）
   → 0x07
 ```
 
@@ -480,7 +484,7 @@ dm_mcV610.axf - 0 Error(s), 0 Warning(s)
 ## 12. 已知限制 / 注意事项
 
 1. **`UARTTransmit` 任务未创建**：`uart_transmit.c` 只定义了 3 个队列，`UARTinit()` 也被注释；UART 发送功能目前是预留。
-2. **`Hardware/CBoardIMU/IMU.c`、`Hardware/UART/uart.c` 为空文件**；`BombSupply` 仅有占位实现。使用这些功能前需要补齐。
+2. **`Hardware/CBoardIMU/IMU.c` 和 `IMU.h` 均为空**，当前未实现 IMU 姿态解算，也没有世界坐标系下的云台姿态稳定控制。`Hardware/UART/uart.c` 为空文件，`BombSupply` 仅有占位实现。使用这些功能前需要补齐。
 3. **`qp/` 未加入工程**：当前固件使用 FreeRTOS，QP/C 只是目录残留。
 4. **DM4310 的 `0x108` / `0x018`** 需要和电机上位机里的 CAN ID / Master ID 对应；如果反馈收不到，先核对这两个值。
 5. **pitch 限位是保守值**（-15°~+37.5°），首次上机必须实测上下机械挡块后再决定是否收紧。
