@@ -226,7 +226,7 @@ FDCAN RX IRQ
 
 - `State_ForceStop()` 会把 `shoot_state`、`shoot_speed`、云台速度全部清零；这样 `ShootTask` 不会在 PROTECT/LOCKED 时继续按旧的 READY/PUSH 运行。
 - `ShootTask` 还有第二道保险：只有 `state.rc_state == FINE` 才允许 READY/PUSH，否则一律 `Shoot_Block()`。
-- `Protect_Judge()` 把“遥控双上保护”和“四个电机 protect”做逻辑或，写回 `now.protect`。
+- `Protect_Judge()` 把“遥控双上保护”和 `DM4310 / DM6006 / MG6012` 的 `protect` 做逻辑或，写回 `now.protect`；**`DJI3508` 摩擦轮堵转只触发局部安全停机并锁存，不再触发全车 `PROTECT`**。
 
 ### 6.2 云台 yaw：`GymbaState`
 
@@ -263,6 +263,14 @@ yaw 内部状态：
 - PUSH 的拨弹条件：`mode==PUSH`、摩擦轮实际转速 ≥ 95% 目标、上一格误差 < 0.25 rad；
 - 每拨一格 `targetangle += 60°`；
 - 方向自检：目标为正、实测持续为负 100 ms → `dir_fault_mask`，停轮；进入 STOP/BLOCK 的那一拍清故障位；
+- 摩擦轮堵转保护（局部停机 + 锁存）：
+  - `DJI3508_Judge()` 检测到任一摩擦轮堵转（150 ms）后置位对应电机的 `protect`，但不再进入全车 `PROTECT`（云台保持正常）；
+  - `Shooter_state` 锁存 `fric_stall=1`，记录故障来源位 `fric_stall_mask` / `last_fric_stall_mask`（bit0=左 bit1=右 bit2=上）及累计次数 `fric_stall_count`；
+  - 故障期间调用 `DJI3508SafeStop()` 切断电流并闭锁拨盘，**保留速度环 PID 状态**用于诊断，禁止自动解除或意外重启；
+  - 人工检查并确认解除：仅在 `s1` 回到 `STOP` 档（上档）时，通过以下任一方式确认复位（清除锁存并复位 PID）：
+    1. `s1=UP && s2=UP`（双上保护）持续 200 ms；
+    2. `s1=UP`（STOP 档）且拨轮 `|wheel| >= 300` 持续 100 ms（不停云台即可复位）；
+    3. 调试器/软件置位 `g_shooter_state.fric_fault_clear=1`（或调用 `Shoot_ClearFricStall()`）。
 - 拨盘“到位”判断使用 `ShootWrapPi()` 回绕，避免累计多圈后 `target - real` 超过 π 导致永久不满足。
 
 ### 6.5 遥控器拨杆速查（左 S1 / 右 S2）
@@ -283,7 +291,7 @@ yaw 内部状态：
 - 解锁：上电后 `armed=0`，必须把 S2 拨到中档或下档（离开上档）才置 `armed=1`；S2 停在上档时即使已经解锁，`rc_state` 也只是 `LOCKED`。
 - 双上保护：S1、S2 同时在上档 → `protect=1`、`armed=0`，任务层全部 Release；之后必须把 S2 拨回中/下重新解锁。
 - 掉线 100 ms：`online=0`、`armed=0`，拨杆值清回中档，状态回 `LOCKED`。
-- 任一电机 `protect`（DJI3508 / DM4310 / DM6006 / MG6012）也会把 `now.protect` 置 1，整体走 `PROTECT`。
+- `DM4310 / DM6006 / MG6012` 任一电机 `protect` 仍会把 `now.protect` 置 1，整体走 `PROTECT`；`DJI3508` 摩擦轮堵转只停摩擦轮与拨盘，不影响云台。
 
 推荐上电顺序：S1 上、S2 上（保持双上保护）→ 主控上电 → S2 拨中解锁（`ROUGH`）→ 需要发射时 S2 拨下（`FINE`），再用 S1 选 STOP / READY / PUSH。
 
@@ -303,8 +311,8 @@ targetrotationrate (rad/s，输出轴)
 
 - 反馈：0x201 / 0x202 / 0x203，机械角 0~8192、转子 rpm；
 - 换算：`realrotationrate = rpm/60*2π/减速比*dir`；
-- 无使能帧；`DJI3508Release()` 清 PID、零电流；
-- `DJI3508_Judge()`：电流大 + 转速低 150 ms → `protect=1`。
+- 无使能帧；`DJI3508Release()` 清 PID、零电流；`DJI3508SafeStop()` 零电流但保留速度环 PID 状态；
+- `DJI3508_Judge()`：电流大 + 转速低 150 ms → `protect=1`（锁存，不再自动清零，需人工确认后 `DJI3508_ClearProtect()` 清除）。
 
 ### 7.2 DM6006（云台 yaw，CAN3）
 
@@ -359,14 +367,10 @@ targetangle
 ### 7.5 保护链
 
 ```text
-电机反馈 ──▶ *_Judge() ──▶ motor_t.protect ─┐
-遥控双上 ──▶ rc.protect ───────────────────┼─▶ Protect_Judge()
-                                            ▼
-                                   now.protect = 1
-                                            ▼
-                              StateUpdate → PROTECT
-                                            ▼
-                         Gymba_Release / Shoot_Block
+电机反馈 ──▶ *_Judge() ─┬─▶ DM4310/DM6006/MG6012.protect ─┐
+                        │                                 ├─▶ Protect_Judge() → now.protect=1 → 全车 PROTECT
+遥控双上 ──▶ rc.protect ──────────────────────────────────┘
+                        └─▶ DJI3508[0..2].protect ─────────▶ Shooter_state 锁存 → 仅摩擦轮安全停机 & 闭锁拨盘
 ```
 
 四个 Judge 在 `DecisionTask` 中每次 `StateUpdate()` 之前执行，所以保护在一帧内生效。

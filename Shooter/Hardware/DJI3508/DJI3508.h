@@ -28,7 +28,6 @@
 #define DJI3508_STALL_CURRENT   8000.0f     //电流指令阈值(满量程 ±16000 的一半)
 #define DJI3508_STALL_SPEED     5.0f        //rad/s，低于此值视为转子不转
 #define DJI3508_STALL_CNT       150U        //持续 150ms 判定堵转
-#define DJI3508_RECOVER_CNT     300U        //故障消失 300ms 后解除
 
 extern motor_t DJI3508[3];
 
@@ -37,6 +36,9 @@ void DJI3508Motor_ParaHandle(motor_t *mot, uint8_t adata[]);
 void DJI3508Control(void);
 void DJI3508Send(QueueHandle_t can_tx_queue);
 void DJI3508Release(void);
+void DJI3508SafeStop(void);
 void DJI3508_Judge(void);
+void DJI3508_ClearProtect(void);
+uint8_t DJI3508_GetProtectMask(void);
 
 #endif

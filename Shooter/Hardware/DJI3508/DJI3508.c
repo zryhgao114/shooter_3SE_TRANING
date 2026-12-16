@@ -130,15 +130,24 @@ void DJI3508Release(void)
     }
 }
 
+//故障安全停机：切断电流并归零目标转速，但保留 speedPID 内部状态用于故障诊断
+void DJI3508SafeStop(void)
+{
+    for (int i = 0; i < 3; i++)
+    {
+        DJI3508[i].targetrotationrate = 0.0f;
+        DJI3508[i].out = 0;
+    }
+}
+
 /*
  * 摩擦轮堵转保护
  *   判据：电流指令已经接近饱和，但转子几乎不转，并持续 DJI3508_STALL_CNT 个周期。
  *         （按 1ms 周期调用，计数单位即 ms）
- *   3 个电机共用 0x200 发送，但 protect 只置在真正堵转的那一个结构体里。
- *   故障消失并持续 DJI3508_RECOVER_CNT 后自动解除，便于卡弹后恢复。
+ *   3 个电机共用 0x200 发送，但 protect 只置在真正堵转的那一个结构体里以保留故障来源。
+ *   一旦触发堵转保护则锁存，禁止自动解除与意外重启，必须由人工检查确认后调 DJI3508_ClearProtect() 清除。
  */
 static uint16_t dji3508_stall_cnt[3];       //堵转持续计数
-static uint16_t dji3508_recover_cnt[3];     //恢复持续计数
 static uint32_t dji3508_last_frame[3];      //上一帧反馈计数，用来判断反馈是否更新
 
 void DJI3508_Judge(void)
@@ -152,6 +161,14 @@ void DJI3508_Judge(void)
         //没有新反馈(丢帧)时不判断，避免拿旧数据误判
         if (mot->feedback.FrameCounter == dji3508_last_frame[i]) continue;
         dji3508_last_frame[i] = mot->feedback.FrameCounter;
+
+        //已触发故障锁存时保持标志位，等待人工确认后清除
+        if (mot->protect != 0U)
+        {
+            dji3508_stall_cnt[i] = 0U;
+            continue;
+        }
+
         current_cmd = mot->out;
         speed = mot->realrotationrate;
         if (current_cmd < 0.0f) current_cmd = -current_cmd;
@@ -159,22 +176,36 @@ void DJI3508_Judge(void)
         //堵转：电流给得很大，转速却一直起不来
         if ((current_cmd >= DJI3508_STALL_CURRENT) && (speed <= DJI3508_STALL_SPEED))
         {
-            dji3508_recover_cnt[i] = 0U;
             if (dji3508_stall_cnt[i] < DJI3508_STALL_CNT) dji3508_stall_cnt[i]++;
             if (dji3508_stall_cnt[i] >= DJI3508_STALL_CNT) mot->protect = 1U;
         }
         else
         {
             dji3508_stall_cnt[i] = 0U;
-            if (mot->protect != 0U)
-            {
-                if (dji3508_recover_cnt[i] < DJI3508_RECOVER_CNT) dji3508_recover_cnt[i]++;
-                if (dji3508_recover_cnt[i] >= DJI3508_RECOVER_CNT)
-                {
-                    mot->protect = 0U;
-                    dji3508_recover_cnt[i] = 0U;
-                }
-            }
         }
     }
+}
+
+void DJI3508_ClearProtect(void)
+{
+    taskENTER_CRITICAL();
+    for (int i = 0; i < 3; i++)
+    {
+        DJI3508[i].protect = 0U;
+        dji3508_stall_cnt[i] = 0U;
+    }
+    taskEXIT_CRITICAL();
+}
+
+uint8_t DJI3508_GetProtectMask(void)
+{
+    uint8_t mask = 0U;
+    for (int i = 0; i < 3; i++)
+    {
+        if (DJI3508[i].protect != 0U)
+        {
+            mask |= (uint8_t)(1U << i);
+        }
+    }
+    return mask;
 }

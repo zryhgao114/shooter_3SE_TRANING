@@ -90,18 +90,11 @@ void Protect_Judge(void)
 {
     uint8_t judge = 0U;
 
-    for (int i = 0;i < 3;i++)
-    {
-        if (DJI3508[i].protect != 0U)
-        {
-            judge = 1U;
-            break;
-        }
-    }
-
+    /* 摩擦轮(DJI3508)堵转仅触发局部安全停机并锁存，不触发全车保护；
+     * 拨盘和云台电机故障仍保持全车保护。 */
     if ((DM4310.protect != 0U) || (DM6006.protect != 0U) || (MG6012_i8.protect != 0U))
     {
-       judge = 1U;
+        judge = 1U;
     }
 
     /* now.protect 进入本函数前已经带着 Remote_Update() 写的“双上保护”，

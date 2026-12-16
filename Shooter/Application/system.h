@@ -131,4 +131,9 @@ extern TaskHandle_t   RemoteTaskHandle;
 #define SHOOT_FB_TIMEOUT_MS         20U
 #define SHOOT_DM_ENABLE_PERIOD_MS   500U
 
+/* 摩擦轮堵转人工确认复位 */
+#define SHOOT_STALL_PROTECT_RESET_MS 200U       /* STOP 档 + 双上保护持续时间 */
+#define SHOOT_STALL_WHEEL_THRESHOLD  300        /* STOP 档下拨轮触发阈值 */
+#define SHOOT_STALL_WHEEL_RESET_MS   100U       /* STOP 档 + 拨轮持续时间 */
+
 #endif
