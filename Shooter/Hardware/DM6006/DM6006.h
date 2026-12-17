@@ -36,6 +36,7 @@
 #define GIMBAL_YAW_POS_KD             5.0f
 #define GIMBAL_YAW_POS_OUT_MAX        10.0f
 #define GIMBAL_YAW_POS_INT_MAX        5.0f
+#define GIMBAL_YAW_POS_FILTER_PARAM   0.3f
 
 //速度环输出的是力矩(N·m)
 #define GIMBAL_YAW_SPEED_KP           1.0f
@@ -43,6 +44,7 @@
 #define GIMBAL_YAW_SPEED_KD           0.0f
 #define GIMBAL_YAW_SPEED_OUT_MAX      20.0f
 #define GIMBAL_YAW_SPEED_INT_MAX      200.0f
+#define GIMBAL_YAW_SPEED_FILTER_PARAM 0.3f
 
 //安全参数——>防堵转和疯转
 #define DM6006_OVER_RATIO       1.5f                            //正常指令上限的倍数

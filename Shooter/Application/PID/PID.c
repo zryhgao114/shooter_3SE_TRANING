@@ -1,13 +1,17 @@
 #include "PID.h"
 
 // 初始化 PID 参数
-void PID_Init(pid_type *pid, float kp, float ki, float kd, float out_max, float int_max)
+void PID_Init(pid_type *pid, float kp, float ki, float kd, float out_max, float int_max, float filter)
 {
     if(pid == 0) return;
     
     pid->kp = kp;
     pid->ki = ki;
     pid->kd = kd;
+
+    pid->filter_param = filter;
+    pid->forfeed_param = 0.0f;
+    pid->forfeed = 0.0f;
     
     pid->target = 0.0f;
     pid->measure = 0.0f;
@@ -34,7 +38,8 @@ float PID_Calculate(pid_type *pid, float target, float measure)
     // 1. 计算误差与 P/D 项
     pid->error = pid->target - pid->measure;
     float p_out = pid->kp * pid->error;
-    float d_out = pid->kd * (pid->error - pid->last_error);
+    float d_out = pid->kd * (pid->filter_param * (pid->last_error - pid->prev_error) + (1 - pid->filter_param) * (pid->error - pid->last_error));
+    //微分低通滤波器
 
     // 2. 抗积分饱和：ki==0 时不积分；输出已达限幅且误差同向时停止积分
     if (pid->ki == 0.0f)
@@ -55,12 +60,13 @@ float PID_Calculate(pid_type *pid, float target, float measure)
         }
     }
     
-    // 3. 计算输出 (P + I + D)
-    pid->output = p_out + (pid->ki * pid->integral) + d_out;
+    // 3. 计算输出 (P + I + D + forword_feed)
+    pid->output = p_out + (pid->ki * pid->integral) + d_out + pid->forfeed_param * pid->forfeed;
                   
     // 4. 记录上次误差
+    pid->prev_error = pid->last_error;
     pid->last_error = pid->error;
-    
+
     // 5. 输出限幅
     if (pid->output > pid->output_max) pid->output = pid->output_max;
     if (pid->output < -pid->output_max) pid->output = -pid->output_max;

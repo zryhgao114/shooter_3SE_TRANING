@@ -53,11 +53,11 @@ void DM6006_MotorInit(motor_t *mot)
 
     PID_Init(mot->positionPID,
              GIMBAL_YAW_POS_KP, GIMBAL_YAW_POS_KI, GIMBAL_YAW_POS_KD,
-             GIMBAL_YAW_POS_OUT_MAX, GIMBAL_YAW_POS_INT_MAX);
+             GIMBAL_YAW_POS_OUT_MAX, GIMBAL_YAW_POS_INT_MAX, GIMBAL_YAW_POS_FILTER_PARAM);
 
     PID_Init(mot->speedPID,
              GIMBAL_YAW_SPEED_KP, GIMBAL_YAW_SPEED_KI, GIMBAL_YAW_SPEED_KD,
-             GIMBAL_YAW_SPEED_OUT_MAX, GIMBAL_YAW_SPEED_INT_MAX);
+             GIMBAL_YAW_SPEED_OUT_MAX, GIMBAL_YAW_SPEED_INT_MAX, GIMBAL_YAW_SPEED_FILTER_PARAM);
 
     mot->targetangle = 0.0f;
     mot->targetrotationrate = 0.0f;

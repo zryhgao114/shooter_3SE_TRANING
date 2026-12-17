@@ -38,9 +38,36 @@ typedef struct
     rc_state_t     rc_state;
     shoot_state_t  shoot_state;
 
-    float gymba_yaw_speed;      /* 云台 yaw 目标角速度，rad/s */
-    float gymba_pitch_speed;    /* 云台 pitch 目标角速度，rad/s */
     float shoot_speed;          /* 摩擦轮目标，电机转子 rpm */
+
+    /* 云台角度映射：摇杆满量程时，每个 1ms 控制周期累加的角度步长（rad）。 */
+    float gymba_yaw_angle_step;
+    float gymba_pitch_angle_step;
+
+    // 原速度映射参数（保留注释，已改用角度步长映射）：
+    // float gymba_yaw_speed;      /* 云台 yaw 目标角速度，rad/s */
+    // float gymba_pitch_speed;    /* 云台 pitch 目标角速度，rad/s */
+
+    /* 可通过 RM Studio 在线调节的档位设置（StateUpdate 使用这些变量）。 */
+    // 原速度档位参数（保留注释，已改用角度步长映射）：
+    // float rough_yaw_speed;      /* ROUGH 档 yaw 角速度，rad/s */
+    // float fine_yaw_speed;       /* FINE 档 yaw 角速度，rad/s */
+    // float rough_pitch_speed;    /* ROUGH 档 pitch 角速度，rad/s */
+    // float fine_pitch_speed;     /* FINE 档 pitch 角速度，rad/s */
+    float rough_yaw_angle_step;      /* ROUGH 档 yaw 每 1ms 角度步长，rad */
+    float fine_yaw_angle_step;       /* FINE 档 yaw 每 1ms 角度步长，rad */
+    float rough_pitch_angle_step;    /* ROUGH 档 pitch 每 1ms 角度步长，rad */
+    float fine_pitch_angle_step;     /* FINE 档 pitch 每 1ms 角度步长，rad */
+
+    /* 云台速度环前馈系数：对应档位摇杆满量程时附加到速度环输出的值。
+     * Yaw 单位为 N*m，Pitch 单位为 iq。 */
+    float rough_yaw_feedforward;
+    float fine_yaw_feedforward;
+    float rough_pitch_feedforward;
+    float fine_pitch_feedforward;
+
+    float ready_shoot_speed;    /* READY 档摩擦轮目标，电机转子 rpm */
+    float push_shoot_speed;     /* PUSH 档摩擦轮目标，电机转子 rpm */
 } system_state_t;
 
 extern system_state_t state;
@@ -69,24 +96,40 @@ extern TaskHandle_t   RemoteTaskHandle;
 #define CAN_TRANSMIT_SIZE          256U
 #define TASK_DECISION_SIZE         256U
 #define REMOTE_TASK_SIZE           256U
+#define RM_STUDIOTASK_SIZE         512U
 
-#define SHOOT_TASK_PRIORITY          3U
-#define GYMBA_YASK_PRIORITY          3U
+#define SHOOT_TASK_PRIORITY          4U
+#define GYMBA_YASK_PRIORITY          4U
 #define UART_TRANSMIT_PRIORITY       2U
 #define CAN_TRANSMIT_PRIORITY        5U
 #define TASK_DECISION_PRIORITY       4U
 #define REMOTE_TASK_PRIORITY         4U
+#define RM_STUDIOTASK_PRIORITY       3U
 
 /* ============================================================
  * 三、调试要改的参数
  *    调车时基本只动这一段；模块内部不再各自写一份默认值。
  * ============================================================ */
 
-/* ---- 云台：ROUGH=快，FINE=慢；单位 rad/s（摇杆满行程对应的目标角速度） ---- */
-#define ROUGH_GYMBA_YAW_SPEED       3.0f
-#define FINE_GYMBA_YAW_SPEED        2.0f
-#define ROUGH_GYMBA_PITCH_SPEED     2.0f
-#define FINE_GYMBA_PITCH_SPEED      1.0f
+/* ---- 原云台速度映射参数（保留注释，已改用角度步长映射）： */
+// #define ROUGH_GYMBA_YAW_SPEED       4.0f
+// #define FINE_GYMBA_YAW_SPEED        2.0f
+// #define ROUGH_GYMBA_PITCH_SPEED     2.0f
+// #define FINE_GYMBA_PITCH_SPEED      1.0f
+
+/* 云台速度环前馈缺省值（运行期可在 RM Studio 的 Gimbal 组调整）。 */
+#define ROUGH_GYMBA_YAW_FOR_SPEED      1.0f
+#define FINE_GYMBA_YAW_FOR_SPEED       0.5f
+#define ROUGH_GYMBA_PITCH_FOR_SPEED    0.5f
+#define FINE_GYMBA_PITCH_FOR_SPEED     0.2f
+
+/* ---- 云台：角度映射；摇杆满量程时每个 1ms 控制周期累加的角度步长，单位 rad ----
+ * ROUGH 档步长大于 FINE 档；默认值相当于原速度默认值 × 0.001s。
+ * yaw 不设绝对角度上限；pitch 到 GYMBA_PITCH_MIN_DEG/MAX_DEG 后停止。 */
+#define ROUGH_GYMBA_YAW_ANGLE_STEP      0.004f
+#define FINE_GYMBA_YAW_ANGLE_STEP       0.002f
+#define ROUGH_GYMBA_PITCH_ANGLE_STEP    0.002f
+#define FINE_GYMBA_PITCH_ANGLE_STEP     0.001f
 
 #define GYMBA_PERIOD_S              0.001f
 #define GYMBA_RC_STICK_MAX          660.0f
@@ -135,5 +178,6 @@ extern TaskHandle_t   RemoteTaskHandle;
 #define SHOOT_STALL_PROTECT_RESET_MS 200U       /* STOP 档 + 双上保护持续时间 */
 #define SHOOT_STALL_WHEEL_THRESHOLD  300        /* STOP 档下拨轮触发阈值 */
 #define SHOOT_STALL_WHEEL_RESET_MS   100U       /* STOP 档 + 拨轮持续时间 */
+#define COLLECET_FLAG               0           //用于启动数据收集
 
 #endif

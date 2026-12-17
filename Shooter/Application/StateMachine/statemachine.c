@@ -9,9 +9,30 @@ void StateInit(void)
 {
     state.rc_state = LOCKED;
     state.shoot_state = STOP;
-    state.gymba_yaw_speed = 0.0f;
-    state.gymba_pitch_speed = 0.0f;
+    state.gymba_yaw_angle_step = 0.0f;
+    state.gymba_pitch_angle_step = 0.0f;
     state.shoot_speed = 0.0f;
+
+    // 原速度映射参数（保留注释，已改用角度步长映射）：
+    // state.gymba_yaw_speed = 0.0f;
+    // state.gymba_pitch_speed = 0.0f;
+    // state.rough_yaw_speed = ROUGH_GYMBA_YAW_SPEED;
+    // state.fine_yaw_speed = FINE_GYMBA_YAW_SPEED;
+    // state.rough_pitch_speed = ROUGH_GYMBA_PITCH_SPEED;
+    // state.fine_pitch_speed = FINE_GYMBA_PITCH_SPEED;
+
+    state.rough_yaw_angle_step = ROUGH_GYMBA_YAW_ANGLE_STEP;
+    state.fine_yaw_angle_step = FINE_GYMBA_YAW_ANGLE_STEP;
+    state.rough_pitch_angle_step = ROUGH_GYMBA_PITCH_ANGLE_STEP;
+    state.fine_pitch_angle_step = FINE_GYMBA_PITCH_ANGLE_STEP;
+
+    state.rough_yaw_feedforward = ROUGH_GYMBA_YAW_FOR_SPEED;
+    state.fine_yaw_feedforward = FINE_GYMBA_YAW_FOR_SPEED;
+    state.rough_pitch_feedforward = ROUGH_GYMBA_PITCH_FOR_SPEED;
+    state.fine_pitch_feedforward = FINE_GYMBA_PITCH_FOR_SPEED;
+
+    state.ready_shoot_speed = READY_SHOOT_SPEED;
+    state.push_shoot_speed = PUSH_SHOOT_SPEED;
 }
 
 /* LOCKED / PROTECT / 未解锁：把所有输出状态归零。
@@ -20,8 +41,11 @@ static void State_ForceStop(void)
 {
     state.shoot_state        = STOP;
     state.shoot_speed        = 0.0f;
-    state.gymba_yaw_speed    = 0.0f;
-    state.gymba_pitch_speed  = 0.0f;
+    state.gymba_yaw_angle_step   = 0.0f;
+    state.gymba_pitch_angle_step = 0.0f;
+    // 原速度映射参数（保留注释，已改用角度步长映射）：
+    // state.gymba_yaw_speed    = 0.0f;
+    // state.gymba_pitch_speed  = 0.0f;
 }
 
 void StateUpdate(void)
@@ -50,11 +74,11 @@ void StateUpdate(void)
         switch(now.rc.s2)
         {
         case RC_SW_MID:  state.rc_state = ROUGH;  
-                         state.gymba_yaw_speed = ROUGH_GYMBA_YAW_SPEED;  
-                         state.gymba_pitch_speed = ROUGH_GYMBA_PITCH_SPEED; break;
+                         state.gymba_yaw_angle_step = state.rough_yaw_angle_step;
+                         state.gymba_pitch_angle_step = state.rough_pitch_angle_step; break;
         case RC_SW_DOWN: state.rc_state = FINE;  
-                         state.gymba_yaw_speed = FINE_GYMBA_YAW_SPEED;  
-                         state.gymba_pitch_speed = FINE_GYMBA_PITCH_SPEED; break;
+                         state.gymba_yaw_angle_step = state.fine_yaw_angle_step;
+                         state.gymba_pitch_angle_step = state.fine_pitch_angle_step; break;
         default:         state.rc_state = LOCKED;
                          State_ForceStop(); break;
         }
@@ -64,12 +88,12 @@ void StateUpdate(void)
             if (now.rc.s1 == RC_SW_DOWN)
             {
                 state.shoot_state = PUSH;
-                state.shoot_speed = PUSH_SHOOT_SPEED;
+                state.shoot_speed = state.push_shoot_speed;
             }
             else if (now.rc.s1 == RC_SW_MID)
             {
                 state.shoot_state = READY;
-                state.shoot_speed = READY_SHOOT_SPEED;
+                state.shoot_speed = state.ready_shoot_speed;
             }
             else
             {

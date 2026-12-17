@@ -22,14 +22,14 @@ void DJIMotorInit(void)
         DJI3508[i].type = MOTOR_3508;
         DJI3508[i].id = (uint32_t)(i + 1);              //电机ID: 1/2/3
         DJI3508[i].CAN_id = SHOOTER_FRIC_TX_ID;         //3个电机共用0x200
-        DJI3508[i].dir = SHOOTER_FRIC_DIRECTION;                       //⚠️ 上机确认转向
+        DJI3508[i].dir = SHOOTER_FRIC_DIRECTION;        //⚠️ 上机确认转向
         DJI3508[i].Reductionratio = DJI3508_REDUCTIONRATIO;
 
         //绑定并初始化速度环PID
         DJI3508[i].speedPID = &pid_3508_speed[i];
         PID_Init(DJI3508[i].speedPID,
                  SHOOTER_FRIC_SPEED_KP, SHOOTER_FRIC_SPEED_KI, SHOOTER_FRIC_SPEED_KD,
-                 SHOOTER_FRIC_SPEED_OUT_MAX, SHOOTER_FRIC_SPEED_INT_MAX);
+                 SHOOTER_FRIC_SPEED_OUT_MAX, SHOOTER_FRIC_SPEED_INT_MAX, SHOOTER_FILTER_PARAM);
 
         DJI3508[i].positionPID = NULL;                  //摩擦轮不需要位置环
 

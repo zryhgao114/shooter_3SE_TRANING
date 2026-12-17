@@ -2,7 +2,7 @@
 
 > 目标 MCU：STM32H723VGTx  
 > RTOS：FreeRTOS（1 kHz tick）  
-> 构建：Keil MDK / ArmClang 6.24，当前工程最近一次构建 **0 Error / 0 Warning**
+> 构建：Keil MDK / ArmClang 6.24；修改后请执行 Rebuild All，以最新 Build Output 为准
 
 本文描述当前 `Shooter` 工程的初始化流程、任务划分、状态机、CAN/遥控数据流，以及各个电机从“目标值”到“CAN 帧”的完整链路。
 
@@ -10,12 +10,13 @@
 
 ## 1. 总览
 
-这套代码按“**状态决策 → 任务调度 → 模块控制 → 硬件驱动**”四层组织：
+这套代码按“**状态决策 → 任务调度 → 模块控制 → 硬件驱动**”四层组织，另有 RM Studio 调试与开环 Data_Collect 测试层：
 
-- **决策层**：`StateUpdate()` 统一决定云台/发射的运行状态和速度；
+- **决策层**：`StateUpdate()` 统一决定云台/发射的运行状态、云台角度步长和发射速度；
 - **任务层**：`GymbaTask`、`ShootTask` 每 1 ms 把状态翻译成具体控制；
 - **模块层**：`Gymba_state`、`Shooter_state` 维护各自的状态机、斜坡、保护和调试结构体；
 - **驱动层**：DJI3508 / DM6006 / DM4310 / MG6012 只负责“给定目标 → 计算输出 → 打包 CAN 帧”。
+- **调试层**：`RM_StudioTask` 通过 UART1 提供参数调节和 Watch 采样；`Data_Collect` 用于直接发 CAN 帧的开环激励。
 
 三路 CAN 的职责：
 
@@ -34,6 +35,7 @@ Shooter/
 ├─ Application/
 │  ├─ system.h                 # 主枚举/结构体、任务句柄、栈/优先级、调参入口
 │  ├─ PID/                     # 通用位置式 PID
+│  ├─ RM_Studio/               # RM Studio MCU 封装（Tune/Watch/协议）
 │  ├─ StateMachine/
 │  │  ├─ statemachine.c/.h     # rc_state / shoot_state 顶层状态机
 │  │  ├─ GymbaState/           # 云台 yaw/pitch 状态机
@@ -60,12 +62,15 @@ Shooter/
 │  ├─ CAN_Transmit/            # CAN 发送任务
 │  ├─ Gymba_task/              # 1 ms：云台执行
 │  ├─ Shoot_task/              # 1 ms：发射执行
+│  ├─ RM_Studio_task/          # 1 ms：RM Studio UART1 参数/监视
 │  └─ UART_Transmit/           # 预留，任务未创建
 ├─ Core/                       # CubeMX：main、HAL、FreeRTOS、外设初始化
 ├─ Drivers/                    # STM32H7 HAL / CMSIS
 ├─ Middlewares/                # FreeRTOS / USB Device
 ├─ USB_DEVICE/                 # USB CDC（已初始化，暂无业务协议）
 ├─ MDK-ARM/                    # Keil 工程
+├─ Data_Collect/               # 开环激励任务（直接发 CAN 帧）
+├─ rm-studio-mcu-master/       # RM Studio MCU 库源码
 └─ qp/                        # QP/C 源码，未加入当前工程（当前用 FreeRTOS）
 ```
 
@@ -98,12 +103,14 @@ Remote_Init();    // UART5 DMA + IDLE 接收
 StateInit();      // state 初值：LOCKED / STOP
 Gymba_Init();     // 云台结构体清零、DM/MG 使能
 Shoot_Init();     // 发射结构体清零、DM4310 使能
+RM_StudioBoardInit(); // RM Studio 参数/Watch 注册、UART1 接收
 
 xTaskCreate(GymbaTask, ...);
 xTaskCreate(ShootTask, ...);
 xTaskCreate(CANTransmit, ...);
 xTaskCreate(RemoteTask, ...);
 xTaskCreate(DecisionTask, ...);
+xTaskCreate(RM_StudioTask, ...);
 vTaskDelete(NULL);
 ```
 
@@ -114,7 +121,8 @@ vTaskDelete(NULL);
 3. `Remote_Init()` 启动遥控 DMA；
 4. `StateInit()` 给状态机初值；
 5. 两个 `*_Init()` 发 DM 使能帧（此时队列已存在）；
-6. 最后才创建周期任务。
+6. `RM_StudioBoardInit()` 在 PID 和状态初值就绪后注册参数/Watch；
+7. 最后才创建周期任务。
 
 `Gymba_Init()` / `Shoot_Init()` 内部各有 10 ms 延时；TaskInit 的栈已从 128 words 增加到 **256 words**。
 
@@ -127,15 +135,16 @@ vTaskDelete(NULL);
 | `CANTransmit` | 5 | 256 | 事件驱动，最多阻塞 10 ms | `CAN_Tx()`：从队列集取帧并发送 |
 | `DecisionTask` | 4 | 256 | 1 ms | 4 个电机 `*_Judge()` → `StateUpdate()` |
 | `RemoteTask` | 4 | 256 | 10 ms | `Remote_Update()`：掉线、解锁、双上保护 |
-| `GymbaTask` | 3 | 512 | 1 ms | 按 `rc_state` 调 `Gymba_Rough/Fine/Release`，再 `Gymba_Run()` |
-| `ShootTask` | 3 | 512 | 1 ms | 按 `rc_state + shoot_state` 调 `Shoot_Ready/Push/Block`，再 `Shoot_Run()` |
+| `GymbaTask` | 4 | 512 | 1 ms | 按 `rc_state` 调 `Gymba_Rough/Fine/Release`，再 `Gymba_Run()` |
+| `ShootTask` | 4 | 512 | 1 ms | 按 `rc_state + shoot_state` 调 `Shoot_Ready/Push/Block`，再 `Shoot_Run()` |
+| `RM_StudioTask` | 3 | 512 | 1 ms | `RM_StudioNowUs()`, `RM_Process()`, UART1 RX 轮询 |
 | `UARTTransmit` | — | 256 | — | 当前**未创建**，预留 |
 
 说明：
 
 - `CANTransmit` 优先级最高，保证发送队列不积压；
 - `DecisionTask` 和 `RemoteTask` 同优先级 4，`DecisionTask` 每 1 ms 刷新状态，`RemoteTask` 每 10 ms 处理一次遥控；
-- `GymbaTask` / `ShootTask` 优先级 3，是最终执行层；
+- `GymbaTask` / `ShootTask` 优先级 4，是最终执行层；
 - FreeRTOS tick 为 1 kHz，所有 `vTaskDelay(pdMS_TO_TICKS(1))` 约为 1 ms（受调度影响有少量抖动）。
 
 ---
@@ -206,15 +215,15 @@ FDCAN RX IRQ
 
 `Application/StateMachine/statemachine.c` 的 `StateUpdate()` 每 1 ms 执行一次：
 
-| 条件 | rc_state | 发射状态 | 速度 |
+| 条件 | rc_state | 发射状态 | 云台档位 / 发射速度 |
 |---|---|---|---|
 | 遥控掉线 | `LOCKED` | `STOP` | 全部 0（`State_ForceStop`） |
 | 双上保护 / 电机 protect | `PROTECT` | `STOP` | 全部 0 |
 | 未解锁 `armed==0` | `LOCKED` | `STOP` | 全部 0 |
-| s2 中档(2) | `ROUGH` | `STOP` | 云台 ROUGH 速度 |
-| s2 下档(3) + s1 中档(2) | `FINE` | `READY` | 云台 FINE 速度 + 摩擦轮 2000 rpm |
-| s2 下档(3) + s1 下档(3) | `FINE` | `PUSH` | 云台 FINE 速度 + 摩擦轮 5000 rpm |
-| s2 下档(3) + s1 上档(1) | `FINE` | `STOP` | 云台 FINE 速度，发射停止 |
+| s2 中档(2) | `ROUGH` | `STOP` | 云台 ROUGH 角度步长 |
+| s2 下档(3) + s1 中档(2) | `FINE` | `READY` | 云台 FINE 角度步长 + 摩擦轮 2000 rpm |
+| s2 下档(3) + s1 下档(3) | `FINE` | `PUSH` | 云台 FINE 角度步长 + 摩擦轮 5000 rpm |
+| s2 下档(3) + s1 上档(1) | `FINE` | `STOP` | 云台 FINE 角度步长，发射停止 |
 | s2 上档(1)（default） | `LOCKED` | `STOP` | 全部 0 |
 
 - `armed`：右拨 s2 在中档(2)或下档(3) 一次置 1；中档=ROUGH、下档=FINE，上档=LOCKED。
@@ -224,13 +233,13 @@ FDCAN RX IRQ
 
 要点：
 
-- `State_ForceStop()` 会把 `shoot_state`、`shoot_speed`、云台速度全部清零；这样 `ShootTask` 不会在 PROTECT/LOCKED 时继续按旧的 READY/PUSH 运行。
+- `State_ForceStop()` 会把 `shoot_state`、`shoot_speed`、云台角度步长全部清零；这样 `ShootTask` 不会在 PROTECT/LOCKED 时继续按旧的 READY/PUSH 运行。
 - `ShootTask` 还有第二道保险：只有 `state.rc_state == FINE` 才允许 READY/PUSH，否则一律 `Shoot_Block()`。
 - `Protect_Judge()` 把“遥控双上保护”和 `DM4310 / DM6006 / MG6012` 的 `protect` 做逻辑或，写回 `now.protect`；**`DJI3508` 摩擦轮堵转只触发局部安全停机并锁存，不再触发全车 `PROTECT`**。
 
 ### 6.2 云台 yaw：`GymbaState`
 
-`Gymba_Rough()` / `Gymba_Fine()` 只做一件事：把 `state.gymba_yaw_speed` / `state.gymba_pitch_speed` 写进 `g_gymba_state`，并标记模式；真正的控制在 `Gymba_Run()`。
+`Gymba_Rough()` / `Gymba_Fine()` 把当前档位的 `state.gymba_yaw_angle_step` / `gymba_pitch_angle_step` 和对应前馈值写进 `g_gymba_state` / 速度 PID，并标记模式；真正的控制在 `Gymba_Run()`。
 
 yaw 内部状态：
 
@@ -240,7 +249,12 @@ yaw 内部状态：
 | `POSITION` | 摇杆积分目标角，不设绝对角度上限，可 360° 连续旋转 |
 | `STALL` | 堵转锁存，零力矩；回中 150 ms 或反向推解除 |
 
+<<<<<<< HEAD
+- 目标角：每 1 ms 按 `targetangle -= stick * yaw_angle_step` 累加；
+- yaw 速度环前馈：`forfeed_param = -stick`，`forfeed = 当前档位 ROUGH/FINE 前馈值`；
+=======
 - 目标角：`targetangle -= stick * rate * 1ms`；
+>>>>>>> 594ac0328b271b201860af9315fef010a0b809db
 - 堵转判据：误差 > 0.50 rad、转速 < 0.25 rad/s，持续 500 ms；
 - yaw 不限制绝对角度；`DM6006Control` 用 `wrap_pi` 取最近的一圈，目标超过 ±12.5 rad 的协议量程时仍按最近目标跟随；
 - 进入 STALL 后目标锚回实测角，误差立即归零。
@@ -285,8 +299,8 @@ yaw 内部状态：
 | **S2 中(2)** | `ROUGH` + `STOP` | `ROUGH` + `STOP` | `ROUGH` + `STOP` |
 | **S2 下(3)** | `FINE` + `STOP` | `FINE` + `READY` | `FINE` + `PUSH` |
 
-- 云台：`ROUGH` 摇杆满行程 yaw 3.0 rad/s、pitch 2.0 rad/s；`FINE` yaw 2.0 rad/s、pitch 1.0 rad/s（`system.h`）。
-- 摇杆：右摇杆横向 `ch0` → yaw，右摇杆纵向 `ch1` → pitch；左摇杆 `ch2/ch3` 当前未使用；死区 10、满行程 660。
+- 云台：`ROUGH` 每个 1ms 角度步长 yaw 0.004 rad、pitch 0.002 rad；`FINE` yaw 0.002 rad、pitch 0.001 rad（`system.h`）；满杆前馈默认 yaw 1.0/0.5 N*m、pitch 0.5/0.2 iq。
+- 摇杆：yaw 使用 `rc.rc.ch2`，pitch 使用 `rc.rc.ch1`；`ch0/ch3` 当前未使用；死区 10、满行程 660。
 - 发射：`READY` 2000 rpm、`PUSH` 5000 rpm（`READY_SHOOT_SPEED` / `PUSH_SHOOT_SPEED`，单位是电机转子 rpm）。
 - 解锁：上电后 `armed=0`，必须把 S2 拨到中档或下档（离开上档）才置 `armed=1`；S2 停在上档时即使已经解锁，`rc_state` 也只是 `LOCKED`。
 - 双上保护：S1、S2 同时在上档 → `protect=1`、`armed=0`，任务层全部 Release；之后必须把 S2 拨回中/下重新解锁。
@@ -298,6 +312,8 @@ yaw 内部状态：
 ---
 
 ## 7. 电机控制链
+
+完整的 PID 位置环/速度环、微分滤波和前馈控制图见第 14 节；本节只列各对象的控制链路。
 
 ### 7.1 DJI3508（摩擦轮，CAN2）
 
@@ -320,7 +336,7 @@ targetrotationrate (rad/s，输出轴)
 targetangle
   → 位置 PID（wrap_pi 误差）
   → target_speed
-  → 速度 PID
+  → 速度 PID（含 yaw 前馈与 D 滤波）
   → target_torque
   → MIT 帧（p=pos, v=target_speed, kp=0, kd=0, t=torque）
   → 0x07
@@ -352,7 +368,7 @@ targetangle（每发 +60°）
 targetangle
   → 位置 PID（wrap_pi）
   → target_speed
-  → 速度 PID
+  → 速度 PID（含 pitch 前馈与 D 滤波）
   → target_iq
   → 0xA1 转矩帧（data[4..5] = iq 小端，data[1..3]=0）
   → 0x141
@@ -403,8 +419,8 @@ targetangle
 
 | 结构体 | 位置 | 作用 |
 |---|---|---|
-| `system_state_t` | `system.h` | 顶层状态：`rc_state`、`shoot_state`、云台速度、发射速度 |
-| `GymbaState_t` | `Gymba_state.h` | 云台模式、速率、yaw 状态、pitch 限位/跳闸、反馈标志、调试量 |
+| `system_state_t` | `system.h` | 顶层状态：`rc_state`、`shoot_state`、云台角度步长/前馈、发射速度 |
+| `GymbaState_t` | `Gymba_state.h` | 云台模式、角度步长、yaw 状态、pitch 限位/跳闸、反馈标志、调试量 |
 | `ShooterState_t` | `Shooter_state.h` | 发射模式、摩擦轮目标/斜坡、拨弹状态、方向故障、反馈标志、累计格数 |
 | `motor_t` | `motor_init.h` | 电机类型/ID/方向/减速比/反馈/PID/输出/CAN 帧/protect |
 | `RC_Ctrl_t` | `Remote_Control.h` | 通道、s1/s2、鼠标、键盘、online/armed/protect |
@@ -413,7 +429,10 @@ targetangle
 
 单位约定：
 
-- `state.gymba_*_speed`：rad/s（目标角速度）；
+- `state.gymba_*_angle_step`：每个 1 ms 控制周期、满杆时的目标角增量（rad）；
+- `state.rough/fine_*_angle_step`：云台 ROUGH/FINE 档位角度步长（rad/1ms）；
+- `state.rough/fine_*_feedforward`：速度环满杆前馈输出（yaw 为 N*m，pitch 为 iq）；
+- `PID.forfeed_param` / `PID.forfeed`：前馈系数/前馈值，实际贡献为两者乘积；
 - `state.shoot_speed`：电机**转子 rpm**；
 - `motor_t.realrotationrate`：输出轴 rad/s；
 - `motor_t.realangle`：rad，DM/MG 相对各自零位；
@@ -425,7 +444,8 @@ targetangle
 
 ### 10.1 只改 `Application/system.h`
 
-- 云台快慢：`ROUGH/FINE_GYMBA_YAW_SPEED`、`ROUGH/FINE_GYMBA_PITCH_SPEED`；
+- 云台快慢：`ROUGH/FINE_GYMBA_YAW_ANGLE_STEP`、`ROUGH/FINE_GYMBA_PITCH_ANGLE_STEP`；
+- 云台速度环前馈缺省值：`ROUGH/FINE_GYMBA_*_FOR_SPEED`；
 - 云台限位：`GYMBA_PITCH_MIN_DEG/MAX_DEG`、`GYMBA_PITCH_TRIP_MARGIN_DEG`；yaw 不设绝对角度限制；
 - 堵转/回中：`GYMBA_YAW_STALL_*`、`GYMBA_YAW_CENTER_*`；
 - 发射速度：`READY_SHOOT_SPEED`、`PUSH_SHOOT_SPEED`（rpm）；
@@ -435,7 +455,8 @@ targetangle
 
 ### 10.2 驱动头文件
 
-- PID 增益、输出限幅：`Application/PID/PID.h` 及调用处；
+- PID 增益、输出限幅：`Application/PID/PID.h` 及调用处；运行期通过 RM Studio 的 `Gimbal.*`、`Dial.*`、`Shooter.*` 参数调整；
+- PID D 滤波参数和前馈参数建议在 RM Studio 在线调整，具体注册名见第 15 节；
 - 电机 ID、减速比、协议量程：`Hardware/*/*.h`；
 - 机械零位：`GIMBAL_PITCH_ZERO_POINT`、`DM6006/4310` 相关宏。
 
@@ -450,7 +471,10 @@ targetangle
 ## 11. 构建与当前状态
 
 - Keil MDK，ArmClang 6.24；
-- 最近一次构建：
+- 修改 `system_state_t`、`RM_Studio` 注册表容量、PID/前馈参数后，建议执行一次 **Rebuild All**；
+- 当前构建命令、Error/Warning 数量和 Program Size 以 Keil 最新 Build Output 为准。
+
+历史构建记录（仅作参考）：
 
 ```text
 Program Size: Code=76388 RO-data=928 RW-data=260 ZI-data=311100
@@ -472,7 +496,8 @@ dm_mcV610.axf - 0 Error(s), 0 Warning(s)
 7. **遥控快照 10 ms 更新、状态机 1 ms 使用**：同一帧遥控数据会被状态机复用约 10 次，这是正常设计；掉线判定在 `Remote_Update` 里。
 8. **CAN 队列满会丢帧**：`xQueueSend(..., 0)` 不等待；发送频率过高时需要加深队列。
 9. **`GYMBA_YASK_SIZE` 拼写**：历史遗留的宏名（YASK），不影响功能，改的话注意一起改 `task_init.c`。
-10. **USB CDC 已初始化但无业务协议**：`MX_USB_DEVICE_Init()` 只把 USB 设备跑起来，当前没有上位机通信协议。
+10. **USB CDC 已初始化但无业务协议**：`MX_USB_DEVICE_Init()` 只把 USB 设备跑起来；RM Studio 调试走 UART1，不走 USB CDC。
+11. **RM Studio 参数掉电保存尚未接入真实 Flash**：默认使用 RAM fallback，`Save` 不能跨掉电保持；要持久化需注册 `RM_StudioRegisterStorage()` 的真实 Flash 读写接口。
 
 ---
 
@@ -485,3 +510,238 @@ DR16 → rc_ctrl → StateUpdate → state
 电机反馈 → FDCAN RX → motor_t → Judge → protect → StateUpdate
 CAN 发送队列 → CANTransmit → CAN_Tx → FDCAN TX
 ```
+
+---
+
+## 14. PID 控制图
+
+### 14.1 位置环 + 速度环
+
+```text
+                    ┌──────────────────────────────────────────────┐
+                    │ 遥控器                                       │
+                    │ s2: ROUGH / FINE  → 选择 angle_step / forfeed│
+                    │ ch2 (yaw) / ch1 (pitch) → stick ∈ [-1, 1]    │
+                    └───────────────────────┬──────────────────────┘
+                                            │ stick
+                                            ▼
+                    ┌──────────────────────────────────────────────┐
+                    │ 角度映射（每 1ms）                           │
+                    │ yaw:   targetangle -= stick * yaw_angle_step │
+                    │ pitch: targetangle += stick * pitch_angle_step│
+                    │ pitch 目标角 clamp 到 [-15°, +37.5°]         │
+                    └───────────────────────┬──────────────────────┘
+                                            │ targetangle
+                                            ▼
+                    ┌──────────────────────────────────────────────┐
+                    │ 位置 PID                                     │
+                    │ e = targetangle - realangle                  │
+                    │ out = Kp*e + Ki*Σe + Kd*D_filter(e)          │
+                    └───────────────────────┬──────────────────────┘
+                                            │ target_speed
+                                            ▼
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ 速度 PID                                                                     │
+│ e = target_speed - realrotationrate                                          │
+│ out = Kp*e + Ki*Σe + Kd*D_filter(e) + forfeed_param * forfeed                │
+└──────────────────────────────────────┬───────────────────────────────────────┘
+                                       │ torque / iq / current
+                                       ▼
+                                     电机
+                                       │
+                    realangle / realrotationrate ──┘
+```
+
+要点：
+
+- Yaw/Pitch 两级都是外部位置环 + 外部速度环，DM6006/MG6012 只发力矩/iq 帧；
+- 位置环和速度环都使用 `PID.c` 中的 `PID_Calculate`，D 项带 `filter_param`；
+- 当前只有 Yaw/Pitch 速度环设置了前馈；位置环、Dial、Shooter 没有前馈赋值；
+- Yaw 目标角不设绝对上限；Pitch 目标角在 `GYMBA_PITCH_MIN_DEG/MAX_DEG` 处 clamp；
+- Yaw 目标角使用 `-= stick`，所以 yaw 速度环前馈的输入是 `-stick`；Pitch 使用 `+= stick`，前馈输入是 `+stick`。
+
+### 14.2 D 项微分滤波公式
+
+当前 `PID_Calculate()` 中的实现是：
+
+```text
+D_cur_raw  = e[n] - e[n-1]
+D_prev_raw = e[n-1] - e[n-2]
+D_out = Kd * (filter_param * D_prev_raw + (1 - filter_param) * D_cur_raw)
+```
+
+`filter_param`：
+
+- 注册范围 0~1，默认 0.3；
+- `0`：只使用当前差分；`1`：只使用上一次差分；
+- 当前实现是两个原始差分的加权平均，不是带 `D_filtered` 持久状态的递归一阶低通。
+
+默认 `Kd`：
+
+| 环 | 默认 Kd |
+|---|---:|
+| Yaw 位置环 | 5.0 |
+| Yaw 速度环 | 0 |
+| Pitch 位置环 | 0 |
+| Pitch 速度环 | 0 |
+| Dial 位置/速度环 | 0 |
+| Shooter 速度环 | 0 |
+
+因此，默认只会在 Yaw 位置环看到 D 项效果；要验证速度环微分滤波，需要先把对应 `kd` 调大。
+
+### 14.3 速度环前馈
+
+前馈贡献为：
+
+```text
+forfeed_term = forfeed_param * forfeed
+```
+
+当前赋值：
+
+- Yaw 速度环：`forfeed = state.rough/fine_yaw_feedforward`，`forfeed_param = -stick`；
+- Pitch 速度环：`forfeed = state.rough/fine_pitch_feedforward`，`forfeed_param = +stick`；
+- `forfeed` 由 `s2` 选择的 ROUGH/FINE 档位写入，默认满杆值：
+  - Yaw：ROUGH 1.0 N*m，FINE 0.5 N*m；
+  - Pitch：ROUGH 0.5 iq，FINE 0.2 iq。
+
+这些值现在可以在 RM Studio 的 `Gimbal.*FeedForward` 参数中修改。
+
+注意：当前 Pitch 目标角到达限位后，`forfeed_param` 仍会随摇杆变化；如果要求限位后完全不施加前馈力矩，需要在命令角被 clamp 时额外把前馈输入置 0。
+
+---
+
+## 15. RM Studio 上位机注册
+
+### 15.1 MCU 侧连接与注册时机
+
+RM Studio 调试口是 **UART1（PA9 TX / PA10 RX），115200 8N1**；`RM_StudioTask` 以 1 ms 周期调用 `RM_Process()`，UART 接收中断把字节写入 RM Studio 软件环形缓冲区。
+
+注册必须在 `MotorInit()` / `CANInit()` / `Remote_Init()` / `StateInit()` 之后完成，当前 `TaskInit()` 的顺序是：
+
+```c
+MX_USB_DEVICE_Init();
+MotorInit();
+CANInit();
+Remote_Init();
+StateInit();
+Gymba_Init();
+Shoot_Init();
+RM_StudioBoardInit();       /* 注册 Tune/Watch，并初始化 RM Studio + UART1 RX */
+
+xTaskCreate(GymbaTask, ...);
+xTaskCreate(ShootTask, ...);
+xTaskCreate(CANTransmit, ...);
+xTaskCreate(RemoteTask, ...);
+xTaskCreate(DecisionTask, ...);
+xTaskCreate(RM_StudioTask, ...);
+```
+
+上位机不需要手动填写变量地址：MCU 注册的 descriptor 会组成 Tune/Watch catalog，RM Studio 连接后自动读取。
+
+### 15.2 已注册的参数
+
+参数组和相关 PID 参数：
+
+| 对象 | PID 参数 | D 项滤波参数 |
+|---|---|---|
+| Yaw 位置环 | `Gimbal.YawPos.kp/ki/kd` | `Gimbal.Yaw_Pos.Filter_Param` |
+| Yaw 速度环 | `Gimbal.YawSpd.kp/ki/kd` | `Gimbal.Yaw_Speed.Filter_Param` |
+| Pitch 位置环 | `Gimbal.PitchPos.kp/ki/kd` | `Gimbal.Pitch_Pos.Filter_Param` |
+| Pitch 速度环 | `Gimbal.PitchSpd.kp/ki/kd` | `Gimbal.Pitch_Speed.Filter_Param` |
+| Dial 位置环 | `Dial.Pos.kp/ki/kd` | `Dial.Pos.Filter_Param` |
+| Dial 速度环 | `Dial.Spd.kp/ki/kd` | `Dial.Speed.Filter_Param` |
+| Shooter 1/2/3 | `Shooter.FricN.kp/ki/kd` | `Shooter.FricN.Filter_Param` |
+
+档位与速度环前馈参数：
+
+| 参数名 | 含义 | 范围/单位 | 写策略 |
+|---|---|---|---|
+| `Gimbal.RoughYawAngle` | ROUGH yaw 每 1ms 角度步长 | 0~0.01 rad/1ms | SAFE_ONLY |
+| `Gimbal.FineYawAngle` | FINE yaw 每 1ms 角度步长 | 0~0.01 rad/1ms | SAFE_ONLY |
+| `Gimbal.RoughPitchAngle` | ROUGH pitch 每 1ms 角度步长 | 0~0.01 rad/1ms | SAFE_ONLY |
+| `Gimbal.FinePitchAngle` | FINE pitch 每 1ms 角度步长 | 0~0.01 rad/1ms | SAFE_ONLY |
+| `Gimbal.RoughYawFeedForward` | ROUGH yaw 满杆前馈 | 0~5 N*m | SAFE_ONLY |
+| `Gimbal.FineYawFeedForward` | FINE yaw 满杆前馈 | 0~5 N*m | SAFE_ONLY |
+| `Gimbal.RoughPitchFeedForward` | ROUGH pitch 满杆前馈 | 0~5 iq | SAFE_ONLY |
+| `Gimbal.FinePitchFeedForward` | FINE pitch 满杆前馈 | 0~5 iq | SAFE_ONLY |
+| `Shooter.ReadySpeed` | READY 档摩擦轮目标 | rpm | SAFE_ONLY |
+| `Shooter.PushSpeed` | PUSH 档摩擦轮目标 | rpm | SAFE_ONLY |
+
+安全写策略：
+
+- `LIVE`（PID 增益、D 滤波参数）：运行中也允许写；
+- `SAFE_ONLY`（角度步长、前馈、发射档位速度）：要求车辆状态为 SAFE 或 KILL。当前映射在遥控未解锁/掉线/保护时返回 SAFE，在 ROUGH/FINE 运行态返回 RUNNING；因此这些参数应在 **S2 上/未解锁/安全状态** 下修改。
+
+RM Studio 注册表上限已调整为：
+
+- `RM_STUDIO_MAX_REGISTERED_PARAMS = 48`；
+- 当前参数应能全部注册；如果 `g_rm_studio_register_failures` 不为 0，优先检查参数名重复、容量和注册顺序。
+
+### 15.3 已注册的关键 Watch
+
+| 对象 | Watch |
+|---|---|
+| Yaw | `Gimbal.Yaw.Target`、`Yaw.Angle`、`Yaw.Error`、`Yaw.PosOut`、`Yaw.SpeedOut`、`Yaw.Rate`、`State.YawAngleSetpoint` |
+| Yaw 前馈 | `Gimbal.YawFeedForward`（当前档位满杆前馈值）、`Gimbal.YawFeedForwardInput`（有符号摇杆输入，yaw 为 `-stick`） |
+| Pitch | `Gimbal.Pitch.Target`、`Pitch.Angle`、`Pitch.Error`、`Pitch.PosOut`、`Pitch.SpeedOut`、`Pitch.Rate`、`State.PitchAngleSetpoint` |
+| Pitch 前馈 | `Gimbal.PitchFeedForward`、`Gimbal.PitchFeedForwardInput` |
+| Dial | `Dial.Target`、`Dial.Angle`、`Dial.Error`、`Dial.PosOut`、`Dial.SpeedOut`、`Dial.Rate` |
+| Shooter | `Shooter.FricN.TargetSpeed`、`Shooter.FricN.Speed`、`Shooter.FricN.Error`、`Shooter.FricN.SpeedOut`、`State.ShootSpeedSetpoint` |
+| 遥控状态 | `Control.Left`、`Control.Right`、`State.Online`、`State.Protect`、`State.Armed` |
+| 开环数据采集 | `DataCollect.Input`、`DataCollect.ElapsedMs`、`DataCollect.TxErrors`（仅在数据采集分支注册） |
+
+前馈实际贡献可由上位机计算：`YawFeedForward * YawFeedForwardInput` 或 `PitchFeedForward * PitchFeedForwardInput`。
+
+### 15.4 上位机连接步骤
+
+1. 用 USB-TTL 连接 UART1：PA9 TX / PA10 RX / GND（电平匹配），串口参数 115200 8N1；
+2. 打开 RM Studio 上位机，选择对应串口并连接；
+3. 连接后上位机发送 Hello 并读取参数/监视目录；确认没有断线；
+4. 在参数页按组名查找：
+   - `Gimbal.*`：Yaw/Pitch PID、滤波、角度步长、前馈；
+   - `Dial.*`：拨盘 PID、滤波；
+   - `Shooter.*`：摩擦轮 PID、滤波、发射档位；
+5. 需要在线修改 `SAFE_ONLY` 参数时，先让 S2 回到上档/未解锁，确认 `State.Armed == 0`，修改后再解锁测试；
+6. 在 Watch/监视页面添加所需变量，设置采样率（默认注册建议 100 Hz，最大 500 Hz），开始记录；
+7. 同时活跃订阅数上限为 48，避免一次订阅过多变量；只保留当前实验需要的量。
+
+当前工程尚未注册真实 Flash 存储，RM Studio 参数使用 RAM fallback；参数 `Save` 不能保证掉电保持。
+
+---
+
+## 16. 数据采集步骤
+
+### 16.1 正常控制 PID 录波
+
+1. 使用正常控制模式（`COLLECET_FLAG == 0`），执行 Rebuild 并烧录；台架上固定云台，拆下发射机构/弹丸，限制运动范围。
+2. 连接 RM Studio（UART1，115200 8N1），确认 `State.Online == 1`，并关注 `State.Protect`、`State.Armed`。
+3. 在未解锁状态设置本次实验的 `SAFE_ONLY` 参数：角度步长、前馈（以及需要时发射档位速度）；PID/滤波参数可以先设置一个初始值。
+4. 选择 Watch：
+   - 位置环调试至少选：`Target`、`Angle`、`Error`、`PosOut`、`Rate`、`SpeedOut`；
+   - Yaw/Pitch 前馈调试加选：`YawFeedForward`、`YawFeedForwardInput`（Pitch 同理）；
+   - Shooter 调试选：`Shooter.FricN.TargetSpeed`、`Speed`、`Error`、`SpeedOut`。
+5. 设置采样率并开始记录。对于位置环，可用 S2 选择 ROUGH/FINE，然后快速拨动摇杆产生角度指令变化；记录目标角、实际角和位置环输出。
+6. 观察速度环输入/输出关系时，可以用正常模式下的 `PosOut` 作为速度指令、`Rate` 作为响应；如果需要**精确的力矩/电流开环激励**，使用独立的 `Data_Collect` 模式（见 16.2）。
+7. 停止记录并导出/保存数据，按“目标 → 输出 → 误差”分析上升时间、超调、稳态误差和噪声。
+8. 调参顺序建议：
+   - 先保证速度环稳定；
+   - 再调整位置环；
+   - 需要验证 D 滤波时，先将对应环的 `kd` 调为非零，再改变 `Filter_Param`；
+   - 验证前馈时，在安全状态修改 `*FeedForward`，对比开启/关闭前馈时的 `SpeedOut` 与 `Rate` 响应；
+   - 每次只改一组参数，保存数据后再改下一组。
+
+说明：
+
+- 正常模式下遥控器给的是“摇杆归一化 × 档位角度步长”的增量角度，手动输入不可能完全重复；它适合 PID 调参，不适合高精度系统辨识；
+- `DataCollect` 的 `Input/ElapsedMs/TxErrors` 在正常模式分支中没有注册，只有数据采集分支才注册；
+- 当前 D 滤波是两点加权差分（见 14.2），不是带状态的递归低通；
+- 目前 Pitch 命令侧到达限位后会 clamp 目标角，但前馈输入没有按限位方向清零，调参时注意不要长时间顶限位。
+
+### 16.2 开环辨识（Data_Collect）
+
+需要得到“已知力矩/电流输入 → 转速/角度响应”时，使用 **Data_Collect** 模块直接发 CAN 帧。它不是正常控制模式下的 PID 录波，而是独立接管 CAN 输出的开环测试模式，包含 `DataCollect.Input`、`DataCollect.ElapsedMs`、`DataCollect.TxErrors` 等 Watch。
+
+配置方法、接管逻辑、波形定义和输入记录步骤见：
+
+- [Data_Collect/README.md](Data_Collect/README.md)

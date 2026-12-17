@@ -1,0 +1,49 @@
+# Build outputs
+build/
+cmake-build-*/
+Debug/
+Release/
+out/
+
+# Embedded artifacts
+*.o
+*.obj
+*.d
+*.su
+*.a
+*.lib
+*.elf
+*.axf
+*.out
+*.bin
+*.hex
+*.map
+*.lst
+
+# IDE
+.vscode/
+.idea/
+*.user
+*.code-workspace
+
+# Local/runtime
+logs/
+*.log
+*.tmp
+*.bak
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Secrets/local config
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+secrets.*
+credentials.*

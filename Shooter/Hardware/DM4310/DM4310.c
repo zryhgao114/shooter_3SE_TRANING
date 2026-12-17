@@ -52,11 +52,11 @@ void DM4310_MotorInit(motor_t *mot)
 
     PID_Init(mot->positionPID,
              DIAL_POS_KP, DIAL_POS_KI, DIAL_POS_KD,
-             DIAL_POS_OUT_MAX, DIAL_POS_INT_MAX);
+             DIAL_POS_OUT_MAX, DIAL_POS_INT_MAX, DIAL_POS_FILTER_PARAM);
 
     PID_Init(mot->speedPID,
              DIAL_SPEED_KP, DIAL_SPEED_KI, DIAL_SPEED_KD,
-             DIAL_SPEED_OUT_MAX, DIAL_SPEED_INT_MAX);
+             DIAL_SPEED_OUT_MAX, DIAL_SPEED_INT_MAX,  DIAL_SPEED_FILTER_PARAM);
 
     mot->targetangle = 0.0f;
     mot->targetrotationrate = 0.0f;

@@ -10,6 +10,10 @@ typedef struct
     float ki;
     float kd;
 
+    float filter_param; //微分滤波器参数
+    float forfeed_param;//前馈系数
+    float forfeed;      //前馈值
+
     float target;       // 目标值
     float measure;      // 实际测量值
 
@@ -26,7 +30,7 @@ typedef struct
 } pid_type;
 
 // 函数声明
-void  PID_Init(pid_type *pid, float kp, float ki, float kd, float out_max, float int_max);
+void  PID_Init(pid_type *pid, float kp, float ki, float kd, float out_max, float int_max, float filter);
 float PID_Calculate(pid_type *pid, float target, float measure);
 void  PID_Reset(pid_type *pid);
 
