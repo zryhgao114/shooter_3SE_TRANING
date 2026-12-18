@@ -1,6 +1,7 @@
 #include "statemachine.h"
 #include "Remote_Control.h"
 #include "system.h"
+#include "DM4310_pitch.h"
 
 system_state_t state;
 RC_Ctrl_t now;
@@ -99,7 +100,7 @@ void Protect_Judge(void)
         }
     }
 
-    if ((DM4310.protect != 0U) || (DM6006.protect != 0U) || (MG6012_i8.protect != 0U))
+    if ((DM4310.protect != 0U) || (DM6006.protect != 0U) || (DM4310_Pitch.protect != 0U))
     {
        judge = 1U;
     }

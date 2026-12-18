@@ -62,7 +62,7 @@ typedef struct
 
     uint16_t key;
     uint8_t  online;      /* 1：最近 RC_OFFLINE_TIMEOUT_MS 内收到有效帧 */
-    uint8_t  armed;       /* 每次上线后，右拨杆(s2)拨到下档一次才置 1；掉线清 0 */
+    uint8_t  armed;       /* 回中双上后，左拨保持 STOP、右拨切中/下解锁；掉线清 0 */
     uint8_t  protect;     /* 1：双上保护已触发（s1、s2 同时在上档）；此时 armed 恒为 0 */
     
 } RC_Ctrl_t;

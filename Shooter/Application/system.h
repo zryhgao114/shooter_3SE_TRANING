@@ -95,7 +95,8 @@ extern TaskHandle_t   RemoteTaskHandle;
 /* yaw 不做绝对角度限制：目标角可连续累加，实现 360° 及以上旋转。
  * 注意 DM6006 的 MIT 位置字段量程是 ±12.5rad，控制层会自动取最近的一圈。 */
 
-/* pitch 机械限位（度，相对 GIMBAL_PITCH_ZERO_POINT） */
+/* pitch 电机输出轴角度（度，相对运行时标定零位），暂沿用旧范围。
+ * 新机构采用连杆，轴角不等于炮管俯仰角；CAD 未定义角度限位，需实测硬止挡。 */
 #define GYMBA_PITCH_MIN_DEG         (-15.0f)
 #define GYMBA_PITCH_MAX_DEG         (37.5f)
 #define GYMBA_PITCH_TRIP_MARGIN_DEG 2.0f
@@ -113,8 +114,6 @@ extern TaskHandle_t   RemoteTaskHandle;
 /* 反馈超时 / DM 补使能周期 */
 #define GYMBA_FB_TIMEOUT_MS         20U
 #define GYMBA_DM_ENABLE_PERIOD_MS   500U
-/* MG6012 上电比主控慢，反馈没回来之前按这个周期补 0x9B 清错 + 0x88 使能 */
-#define GYMBA_MG_ENABLE_PERIOD_MS   500U
 
 /* ---- 发射：READY=慢速待机，PUSH=加速到稳定；单位：电机转子 rpm ---- */
 #define READY_SHOOT_SPEED           2000.0f

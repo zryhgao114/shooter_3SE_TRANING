@@ -6,6 +6,7 @@
 #include "motor_init.h"
 #include "FreeRTOS.h"
 #include "system.h"
+#include "motor_safety.h"
 
 motor_t DM6006;
 
@@ -76,10 +77,11 @@ void DM6006_MotorInit(motor_t *mot)
 void DM6006Motor_ParaHandle(motor_t *mot, uint8_t adata[])
 {
     if (mot == NULL || adata == NULL) return;
+    if ((adata[0] & 0x0FU) != (mot->id & 0x0FU)) return;
 
     mot->feedback.FrameCounter++;
     mot->error_id = (uint8_t)(adata[0] >> 4);
-    mot->feedback.Temperature = (int16_t)(int8_t)adata[7];
+    mot->feedback.Temperature = adata[6] > adata[7] ? adata[6] : adata[7];
 
     uint16_t pos_raw = (uint16_t)(((uint16_t)adata[1] << 8) | adata[2]);
     uint16_t vel_raw = (uint16_t)(((uint16_t)adata[3] << 4) | ((uint16_t)adata[4] >> 4));
@@ -214,6 +216,7 @@ static uint16_t dm6006_over_cnt;        //疯转持续计数
 static uint16_t dm6006_stall_cnt;       //堵转持续计数
 static uint16_t dm6006_recover_cnt;     //恢复持续计数
 static uint32_t dm6006_last_frame;      //上一帧反馈计数，用来判断反馈是否更新
+static MotorSafetyTimer_t yaw_over_timer, yaw_stall_timer, yaw_recover_timer;
 
 void DM6006_Judge(void)
 {
@@ -226,6 +229,11 @@ void DM6006_Judge(void)
     //没有新反馈(丢帧)时不判断，避免拿旧数据误判
     if (mot->feedback.FrameCounter == dm6006_last_frame) return;
     dm6006_last_frame = mot->feedback.FrameCounter;
+    if (mot->error_id > 1U || mot->feedback.Temperature >= 70)
+    {
+        mot->protect = 1U;
+        return;
+    }
     speed = mot->realrotationrate;
     if (speed < 0.0f) speed = -speed;
     torque_cmd = mot->out;
@@ -246,36 +254,45 @@ void DM6006_Judge(void)
     //1. 疯转：转速达到/超过疯转阈值
     if (speed >= over_speed)
     {
-        if (dm6006_over_cnt < DM6006_OVER_CNT) dm6006_over_cnt++;
+        dm6006_over_cnt = MotorSafetyDuration(&yaw_over_timer, 1U, GYMBA_FB_TIMEOUT_MS);
     }
     else
     {
         dm6006_over_cnt = 0U;
+        (void)MotorSafetyDuration(&yaw_over_timer, 0U, GYMBA_FB_TIMEOUT_MS);
     }
     //2. 堵转：位置误差大 + 转速≈0 + 力矩指令饱和
     if ((speed <= DM6006_STALL_SPEED)
         && (angle_err >= DM6006_STALL_ANGLE)
         && (torque_cmd >= DM6006_STALL_TORQUE))
     {
-        if (dm6006_stall_cnt < DM6006_STALL_CNT) dm6006_stall_cnt++;
+        dm6006_stall_cnt = MotorSafetyDuration(&yaw_stall_timer, 1U, GYMBA_FB_TIMEOUT_MS);
     }
     else
     {
         dm6006_stall_cnt = 0U;
+        (void)MotorSafetyDuration(&yaw_stall_timer, 0U, GYMBA_FB_TIMEOUT_MS);
     }
     if ((dm6006_over_cnt >= DM6006_OVER_CNT) || (dm6006_stall_cnt >= DM6006_STALL_CNT))
     {
         mot->protect = 1U;
         dm6006_recover_cnt = 0U;
+        (void)MotorSafetyDuration(&yaw_recover_timer, 0U, GYMBA_FB_TIMEOUT_MS);
     }
-    else if (mot->protect != 0U)
+    else if (mot->protect != 0U && now.online != 0U &&
+             now.rc.s1 == RC_SW_UP && now.rc.s2 == RC_SW_UP)
     {
         //故障消失并持续一段时间才解除，滤掉抖动
-        if (dm6006_recover_cnt < DM6006_RECOVER_CNT) dm6006_recover_cnt++;
+        dm6006_recover_cnt = MotorSafetyDuration(&yaw_recover_timer, 1U, GYMBA_FB_TIMEOUT_MS);
         if (dm6006_recover_cnt >= DM6006_RECOVER_CNT)
         {
             mot->protect = 0U;
             dm6006_recover_cnt = 0U;
         }
+    }
+    else
+    {
+        dm6006_recover_cnt = 0U;
+        (void)MotorSafetyDuration(&yaw_recover_timer, 0U, GYMBA_FB_TIMEOUT_MS);
     }
 }

@@ -341,7 +341,7 @@
               <MiscControls></MiscControls>
               <Define>USE_HAL_DRIVER,STM32H723xx</Define>
               <Undefine></Undefine>
-              <IncludePath>../Core/Inc;../USB_DEVICE/App;../USB_DEVICE/Target;../Drivers/STM32H7xx_HAL_Driver/Inc;../Drivers/STM32H7xx_HAL_Driver/Inc/Legacy;../Middlewares/Third_Party/FreeRTOS/Source/include;../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS;../Middlewares/Third_Party/FreeRTOS/Source/portable/RVDS/ARM_CM4F;../Middlewares/ST/STM32_USB_Device_Library/Core/Inc;../Middlewares/ST/STM32_USB_Device_Library/Class/CDC/Inc;../Drivers/CMSIS/Device/ST/STM32H7xx/Include;../Drivers/CMSIS/Include;..\Application\BombSupply;..\Application\PID;..\Application\StateMachine;..\Application;..\Hardware\CAN;..\Hardware\CBoardIMU;..\Hardware\DJI3508;..\Hardware\DM4310;..\Hardware\DM6006;..\Hardware\MG6012-i8;..\Hardware\Remote_Control;..\Hardware\UART;..\Hardware;..\Task\CAN_Transmit;..\Task\Gymba_task;..\Task\Shoot_task;..\Task\Task_Decision;..\Task\UART_Transmit;..\Task\Remote_task;..\Application\StateMachine\GymbaState;..\Application\StateMachine\ShooterState</IncludePath>
+              <IncludePath>../Core/Inc;../USB_DEVICE/App;../USB_DEVICE/Target;../Drivers/STM32H7xx_HAL_Driver/Inc;../Drivers/STM32H7xx_HAL_Driver/Inc/Legacy;../Middlewares/Third_Party/FreeRTOS/Source/include;../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS;../Middlewares/Third_Party/FreeRTOS/Source/portable/RVDS/ARM_CM4F;../Middlewares/ST/STM32_USB_Device_Library/Core/Inc;../Middlewares/ST/STM32_USB_Device_Library/Class/CDC/Inc;../Drivers/CMSIS/Device/ST/STM32H7xx/Include;../Drivers/CMSIS/Include;..\Application\BombSupply;..\Application\PID;..\Application\ADRC;..\Application\StateMachine;..\Application;..\Hardware\CAN;..\Hardware\CBoardIMU;..\Hardware\DJI3508;..\Hardware\DM4310;..\Hardware\DM6006;..\Hardware\MG6012-i8;..\Hardware\Remote_Control;..\Hardware\UART;..\Hardware;..\Task\CAN_Transmit;..\Task\Gymba_task;..\Task\Shoot_task;..\Task\Task_Decision;..\Task\UART_Transmit;..\Task\Remote_task;..\Application\StateMachine\GymbaState;..\Application\StateMachine\ShooterState</IncludePath>
             </VariousControls>
           </Cads>
           <Aads>
@@ -736,6 +736,11 @@
               <FilePath>..\Application\PID\PID.c</FilePath>
             </File>
             <File>
+              <FileName>adrc.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Application\ADRC\adrc.c</FilePath>
+            </File>
+            <File>
               <FileName>statemachine.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Application\StateMachine\statemachine.c</FilePath>
@@ -774,6 +779,11 @@
               <FileName>DM4310.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Hardware\DM4310\DM4310.c</FilePath>
+            </File>
+            <File>
+              <FileName>DM4310_pitch.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Hardware\DM4310\DM4310_pitch.c</FilePath>
             </File>
             <File>
               <FileName>DM6006.c</FileName>

@@ -9,7 +9,7 @@
 #include "system.h"
 #include "Remote_Control.h"
 #include "DM6006.h"
-#include "MG6012-i8.h"
+#include "DM4310_pitch.h"
 
 /*
  * 云台状态机模块
@@ -38,9 +38,7 @@ static uint32_t    s_yaw_center_ms;
 static int8_t      s_yaw_stall_dir;
 
 static uint32_t    s_yaw_fc_last;
-static uint32_t    s_pitch_fc_last;
 static TickType_t  s_yaw_fc_tick;
-static TickType_t  s_pitch_fc_tick;
 static TickType_t  s_last_enable;
 static TickType_t  s_pitch_enable_tick;
 
@@ -88,7 +86,7 @@ void Gymba_Rough(void)
     {
         /* 接管瞬间锚回实测，避免从上一状态跳变 */
         DM6006Release();
-        MG6012_i8Release();
+        DM4310_PitchRelease();
         Gymba_ResetRuntime();
         g_gymba_state.active = 1U;
     }
@@ -106,7 +104,7 @@ void Gymba_Fine(void)
     if (!g_gymba_state.active)
     {
         DM6006Release();
-        MG6012_i8Release();
+        DM4310_PitchRelease();
         Gymba_ResetRuntime();
         g_gymba_state.active = 1U;
     }
@@ -126,7 +124,7 @@ void Gymba_Release(void)
     Gymba_ResetRuntime();
 
     DM6006Release();
-    MG6012_i8Release();
+    DM4310_PitchRelease();
 }
 
 void Gymba_Init(void)
@@ -136,15 +134,11 @@ void Gymba_Init(void)
     g_gymba_state.pitch_limit_max_d = GYMBA_PITCH_LIMIT_MAX_RAD * RAD2DEG;
 
     s_yaw_fc_last   = 0U;
-    s_pitch_fc_last = 0U;
     s_yaw_fc_tick   = 0U;
-    s_pitch_fc_tick = 0U;
     Gymba_ResetRuntime();
 
     DM6006Enable(CAN_Instance[GIMBAL_YAW_CAN_INDEX].tx_queue);
-    /* 先清错再使能：LK 上电瞬间可能已锁存欠压/过流，0x88 会被拒 */
-    MG6012_i8ClearError(CAN_Instance[GIMBAL_PITCH_CAN_INDEX].tx_queue);
-    MG6012_i8Enable(CAN_Instance[GIMBAL_PITCH_CAN_INDEX].tx_queue);
+    DM4310_PitchEnable(CAN_Instance[GIMBAL_PITCH_CAN_INDEX].tx_queue);
 
     s_last_enable = xTaskGetTickCount();
     s_pitch_enable_tick = s_last_enable;
@@ -158,17 +152,15 @@ void Gymba_Run(void)
     Remote_Get(&rc);
 
     const TickType_t now = xTaskGetTickCount();
+    DM4310_PitchUpdate();
 
     /* ---- 反馈判活 ---- */
     const uint32_t yaw_fc   = DM6006.feedback.FrameCounter;
-    const uint32_t pitch_fc = MG6012_i8.feedback.FrameCounter;
     if (yaw_fc != s_yaw_fc_last)     { s_yaw_fc_last = yaw_fc;     s_yaw_fc_tick = now; }
-    if (pitch_fc != s_pitch_fc_last) { s_pitch_fc_last = pitch_fc; s_pitch_fc_tick = now; }
 
     const bool yaw_fb   = (s_yaw_fc_last != 0U) &&
                           ((TickType_t)(now - s_yaw_fc_tick) < pdMS_TO_TICKS(GYMBA_FB_TIMEOUT_MS));
-    const bool pitch_fb = (s_pitch_fc_last != 0U) &&
-                          ((TickType_t)(now - s_pitch_fc_tick) < pdMS_TO_TICKS(GYMBA_FB_TIMEOUT_MS));
+    const bool pitch_fb = !g_pitch_dm.feedback_lost;
 
     g_gymba_state.yaw_fb_lost   = yaw_fb ? 0U : 1U;
     g_gymba_state.pitch_fb_lost = pitch_fb ? 0U : 1U;
@@ -180,15 +172,13 @@ void Gymba_Run(void)
         DM6006Enable(CAN_Instance[GIMBAL_YAW_CAN_INDEX].tx_queue);
     }
 
-    /* MG6012 上电/初始化比主控慢，一次性 0x88 很容易丢；反馈没回来之前
-     * 每 500ms 补一次清错 + 使能，等电机就绪后自动接上 */
-    if (!pitch_fb)
+    /* Never clear a motor fault or restart a latched protection automatically. */
+    if (!DM4310_Pitch.protect && g_pitch_dm.motor_state == 0U)
     {
-        if ((TickType_t)(now - s_pitch_enable_tick) >= pdMS_TO_TICKS(GYMBA_MG_ENABLE_PERIOD_MS))
+        if ((TickType_t)(now - s_pitch_enable_tick) >= pdMS_TO_TICKS(GYMBA_DM_ENABLE_PERIOD_MS))
         {
             s_pitch_enable_tick = now;
-            MG6012_i8ClearError(CAN_Instance[GIMBAL_PITCH_CAN_INDEX].tx_queue);
-            MG6012_i8Enable(CAN_Instance[GIMBAL_PITCH_CAN_INDEX].tx_queue);
+            DM4310_PitchEnable(CAN_Instance[GIMBAL_PITCH_CAN_INDEX].tx_queue);
         }
     }
     else
@@ -208,29 +198,10 @@ void Gymba_Run(void)
     else
     {
         /* ---- pitch 反馈侧硬限位 ---- */
-        if (pitch_fb)
-        {
-            const float real = MG6012_i8.realangle;
-            g_gymba_state.pitch_real_d = real * RAD2DEG;
-
-            if (real > (GYMBA_PITCH_LIMIT_MAX_RAD + GYMBA_PITCH_TRIP_MARGIN_RAD) ||
-                real < (GYMBA_PITCH_LIMIT_MIN_RAD - GYMBA_PITCH_TRIP_MARGIN_RAD))
-            {
-                if (!s_pitch_trip)
-                {
-                    ++g_gymba_state.pitch_trip_count;
-                }
-                s_pitch_trip = true;
-            }
-            else if (real <= GYMBA_PITCH_LIMIT_MAX_RAD && real >= GYMBA_PITCH_LIMIT_MIN_RAD)
-            {
-                if (s_pitch_trip)
-                {
-                    MG6012_i8Release();
-                    s_pitch_trip = false;
-                }
-            }
-        }
+        g_gymba_state.pitch_real_d = DM4310_Pitch.realangle * RAD2DEG;
+        const bool limit_trip = g_pitch_dm.fault == PITCH_FAULT_LIMIT;
+        if (limit_trip && !s_pitch_trip) ++g_gymba_state.pitch_trip_count;
+        s_pitch_trip = limit_trip;
         g_gymba_state.pitch_trip = s_pitch_trip ? 1U : 0U;
 
         /* ---- yaw：POSITION / STALL / RELEASED ---- */
@@ -337,21 +308,21 @@ void Gymba_Run(void)
         }
 
         /* ---- pitch：命令侧 clamp，闭环只在界内运行 ---- */
-        if (pitch_fb && !s_pitch_trip)
+        if (pitch_fb && g_pitch_dm.calibrated && !s_pitch_trip && !DM4310_Pitch.protect)
         {
-            float t = MG6012_i8.targetangle
+            float t = DM4310_Pitch.targetangle
                     + StickNormalize(rc.rc.ch1) * g_gymba_state.pitch_rate_rad_s * GYMBA_PERIOD_S;
 
             if (t > GYMBA_PITCH_LIMIT_MAX_RAD) t = GYMBA_PITCH_LIMIT_MAX_RAD;
             if (t < GYMBA_PITCH_LIMIT_MIN_RAD) t = GYMBA_PITCH_LIMIT_MIN_RAD;
 
-            MG6012_i8.targetangle = t;
-            MG6012_i8Control();
+            DM4310_Pitch.targetangle = t;
+            DM4310_PitchControl();
             g_gymba_state.pitch_target_d = t * RAD2DEG;
         }
         else
         {
-            MG6012_i8Release();
+            DM4310_PitchRelease();
         }
 
         /* ---- 调试量 ---- */
@@ -364,5 +335,5 @@ void Gymba_Run(void)
     }
 
     DM6006Send(CAN_Instance[GIMBAL_YAW_CAN_INDEX].tx_queue);
-    MG6012_i8Send(CAN_Instance[GIMBAL_PITCH_CAN_INDEX].tx_queue);
+    DM4310_PitchSend(CAN_Instance[GIMBAL_PITCH_CAN_INDEX].tx_queue);
 }

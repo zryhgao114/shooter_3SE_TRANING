@@ -4,7 +4,7 @@
 #include "gymba_task.h"
 #include "system.h"
 #include "Gymba_state.h"
-#include "MG6012-i8.h"
+#include "DM4310_pitch.h"
 
 void GymbaTask(void *argument)
 {

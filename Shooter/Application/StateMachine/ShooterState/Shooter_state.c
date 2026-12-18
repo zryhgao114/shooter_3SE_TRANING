@@ -69,7 +69,8 @@ static bool FricReady(float target, bool fric_fb)
 
     for (int i = 0; i < 3; i++)
     {
-        if (fabsf(DJI3508[i].realrotationrate) < SHOOT_FRIC_READY_RATIO * target)
+        if (DJI3508[i].realrotationrate < SHOOT_FRIC_READY_RATIO * target ||
+            DJI3508[i].protect != 0U)
         {
             return false;
         }
@@ -137,6 +138,7 @@ void Shoot_Block(void)
     if (g_shooter_state.mode != 0U)
     {
         g_shooter_state.dir_fault_mask = 0U;
+        memset(s_dir_err_ms, 0, sizeof(s_dir_err_ms));
     }
 
     g_shooter_state.mode           = 0U;
@@ -239,7 +241,7 @@ void Shoot_Run(void)
     bool firing  = false;
     bool blocked = false;
 
-    if (active && dial_fb)
+    if (active && dial_fb && DM4310.protect == 0U)
     {
         bool fric_ok = true;
 #if FIRE_REQUIRES_FRIC_READY

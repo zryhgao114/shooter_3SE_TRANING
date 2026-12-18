@@ -6,7 +6,7 @@
 #include "DJI3508.h"
 #include "DM4310.h"
 #include "DM6006.h"
-#include "MG6012-i8.h"
+#include "DM4310_pitch.h"
 
 #include <string.h>
 
@@ -250,7 +250,9 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
     
   while (HAL_FDCAN_GetRxMessage(hfdcan, FDCAN_RX_FIFO0, &RxHeader, aData) == HAL_OK)
   {
-    if (RxHeader.IdType == FDCAN_STANDARD_ID)
+    if (RxHeader.IdType == FDCAN_STANDARD_ID &&
+        RxHeader.RxFrameType == FDCAN_DATA_FRAME &&
+        RxHeader.DataLength == FDCAN_DLC_BYTES_8)
     {
         Can1Received_infoHandle(RxHeader.Identifier, aData);
     }
@@ -266,6 +268,8 @@ void HAL_FDCAN_RxFifo1Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo1ITs)
 
     while (HAL_FDCAN_GetRxMessage(hfdcan, FDCAN_RX_FIFO1, &RxHeader, aData) == HAL_OK)
     {
+        if (RxHeader.RxFrameType != FDCAN_DATA_FRAME ||
+            RxHeader.DataLength != FDCAN_DLC_BYTES_8) continue;
         if (hfdcan == &hfdcan2)
         {
             if (RxHeader.IdType == FDCAN_STANDARD_ID)
@@ -283,14 +287,14 @@ void HAL_FDCAN_RxFifo1Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo1ITs)
     }
 }
 
-//CAN1处理MG6012-i8
+//CAN1: independent pitch DM4310
 void Can1Received_infoHandle(uint32_t stdid, uint8_t adata[])
 {
   if (adata == NULL) return;
 
   if (stdid == GIMBAL_PITCH_FEEDBACK_ID) 
   {
-      MG6012_i8Motor_ParaHandle(&MG6012_i8, adata);
+      DM4310_PitchReceive(adata);
       return;
   }
 }   
