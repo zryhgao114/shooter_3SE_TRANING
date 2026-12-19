@@ -70,7 +70,7 @@
 "dm_mcv610\dji3508.o"
 "dm_mcv610\dm4310.o"
 "dm_mcv610\dm6006.o"
-"dm_mcv610\mg6012-i8.o"
+"dm_mcv610\dm4310_pitch.o"
 "dm_mcv610\remote_control.o"
 "dm_mcv610\uart.o"
 "dm_mcv610\motor_init.o"

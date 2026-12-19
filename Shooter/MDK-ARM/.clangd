@@ -1,0 +1,21 @@
+CompileFlags:
+  CompilationDatabase: e:\bots
+    teach\RM\github\new_shooter_testing\shooter_3SE_TRANING\Shooter\MDK-ARM\out\dm_mcV610\dm_mcV610
+
+---
+If:
+  PathMatch: .*\.(c|C|h)$
+CompileFlags:
+  Add:
+    - -include
+    - e:\bots
+      teach\RM\github\new_shooter_testing\shooter_3SE_TRANING\Shooter\MDK-ARM\out\dm_mcV610\dm_mcV610\compile_macros_c.h
+
+---
+If:
+  PathMatch: .*\.(cpp|c\+\+|C\+\+|cxx|cc|CC|hpp)$
+CompileFlags:
+  Add:
+    - -include
+    - e:\bots
+      teach\RM\github\new_shooter_testing\shooter_3SE_TRANING\Shooter\MDK-ARM\out\dm_mcV610\dm_mcV610\compile_macros_cxx.h

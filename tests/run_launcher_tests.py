@@ -195,6 +195,7 @@ void __set_PRIMASK(uint32_t v);
     "usart.h": """
 #include "main.h"
 extern UART_HandleTypeDef huart1;
+extern UART_HandleTypeDef huart10;
 """,
     "cmsis_os.h": """
 #include <stdint.h>

@@ -23,17 +23,17 @@
 
 /* ---------------- optional compile-time configuration ---------------- */
 
-/* 1 = provide the built-in STM32 HAL UART/clock defaults (huart1/HAL_GetTick). */
+/* 1 = provide the built-in STM32 HAL UART/clock defaults (huart10/HAL_GetTick). */
 #ifndef RM_STUDIO_USE_HAL_DEFAULT
 #define RM_STUDIO_USE_HAL_DEFAULT 1
 #endif
 
 /* UART handle used by the built-in HAL transport. */
 #ifndef RM_STUDIO_UART_HANDLE
-#define RM_STUDIO_UART_HANDLE huart1
+#define RM_STUDIO_UART_HANDLE huart10
 #endif
 
-/* Blocking HAL_UART_Transmit timeout. 100 ms covers 512 bytes at 115200 bps. */
+/* Blocking HAL_UART_Transmit timeout. 100 ms covers 512 bytes at 921600 bps. */
 #ifndef RM_STUDIO_UART_TX_TIMEOUT_MS
 #define RM_STUDIO_UART_TX_TIMEOUT_MS 100u
 #endif

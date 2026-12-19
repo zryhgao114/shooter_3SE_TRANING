@@ -20,8 +20,9 @@
  * 注意：
  * 1. RM_StudioBoardInit() 在 TaskInit() 中 MotorInit()/Remote_Init()/StateInit()
  *    之后调用，必须保持这个顺序；否则 PID 指针或档位默认值还没有初始化。
- * 2. UART1 是 RM Studio 调试口（115200 8N1），RM_Studio_PushRx() 在
- *    HAL_UART_RxCpltCallback() 里喂数据。当前工程没有其他 UART 使用
+ * 2. UART10（PE3 TX / PE2 RX）和 UART7（PE8 TX / PE7 RX）都可作 RM Studio
+ *    调试/监控口（均 921600 8N1），同一时间只有一个口在用，见下方双口说明。
+ *    RM_Studio_PushRx() 在 HAL_UART_RxCpltCallback() 里喂数据。当前工程没有其他 UART 使用
  *    HAL_UART_RxCpltCallback()（遥控器 UART5 走 DMA + IDLE 回调）。
  * 3. 若以后把 UART5/其他串口也改成 Receive_IT，需要在本回调里补分支。
  *
@@ -60,25 +61,71 @@ static const char *const kShooterFilterNames[3] = {
 };
 #endif
 
-/* UART1 逐字节中断接收。接收字节送进 RM Studio 的软件环形缓冲。 */
-static uint8_t s_rm_studio_rx_byte = 0U;
+/* ---------------- 双调试口：UART10 + UART7 ----------------
+ * 两个口都逐字节中断接收，但 RM Studio 只有一个协议会话和一个接收环形缓冲，
+ * 两路字节混在一起会把帧拼坏。因此同一时间只认一个"活动口"：
+ *   - 活动口收到的字节直接送进 RM Studio；
+ *   - 另一个口只有在活动口已静默 RM_STUDIO_PORT_SWITCH_IDLE_MS 后收到数据，
+ *     才会接管成为新的活动口，否则其字节被丢弃；
+ *   - 应答和监控数据都只从活动口发出。
+ * 上位机换口连接时，旧口停止发送后超过该时间，新口即可自动接管。 */
+#define RM_STUDIO_PORT_COUNT 2U
+#ifndef RM_STUDIO_PORT_SWITCH_IDLE_MS
+#define RM_STUDIO_PORT_SWITCH_IDLE_MS 200U
+#endif
+
+static UART_HandleTypeDef *const s_rm_studio_ports[RM_STUDIO_PORT_COUNT] = {
+    &huart10,
+    &huart7,
+};
+static uint8_t s_rm_studio_rx_byte[RM_STUDIO_PORT_COUNT] = {0U};
+static volatile uint32_t s_rm_studio_last_rx_ms[RM_STUDIO_PORT_COUNT] = {0U};
+static volatile uint8_t s_rm_studio_active_port = 0U;
 
 static void RM_StudioStartUartRx(void)
 {
-    if (RM_STUDIO_UART_HANDLE.RxState == HAL_UART_STATE_READY)
+    for (uint8_t i = 0U; i < RM_STUDIO_PORT_COUNT; ++i)
     {
-        (void)HAL_UART_Receive_IT(&RM_STUDIO_UART_HANDLE,
-                                  &s_rm_studio_rx_byte, 1U);
+        if (s_rm_studio_ports[i]->RxState == HAL_UART_STATE_READY)
+        {
+            (void)HAL_UART_Receive_IT(s_rm_studio_ports[i],
+                                      &s_rm_studio_rx_byte[i], 1U);
+        }
     }
+}
+
+static bool RM_StudioUartWrite(const uint8_t *data, uint16_t len)
+{
+    if (data == NULL || len == 0U)
+    {
+        return false;
+    }
+    UART_HandleTypeDef *port = s_rm_studio_ports[s_rm_studio_active_port];
+    return HAL_UART_Transmit(port, (uint8_t *)data, len,
+                             RM_STUDIO_UART_TX_TIMEOUT_MS) == HAL_OK;
 }
 
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
 {
-    if (huart == &RM_STUDIO_UART_HANDLE)
+    for (uint8_t i = 0U; i < RM_STUDIO_PORT_COUNT; ++i)
     {
-        RM_Studio_PushRx(&s_rm_studio_rx_byte, 1U);
-        (void)HAL_UART_Receive_IT(&RM_STUDIO_UART_HANDLE,
-                                  &s_rm_studio_rx_byte, 1U);
+        if (huart != s_rm_studio_ports[i])
+        {
+            continue;
+        }
+
+        const uint32_t now = HAL_GetTick();
+        const uint8_t active = s_rm_studio_active_port;
+        if (i == active ||
+            (uint32_t)(now - s_rm_studio_last_rx_ms[active]) >=
+                RM_STUDIO_PORT_SWITCH_IDLE_MS)
+        {
+            s_rm_studio_active_port = i;
+            s_rm_studio_last_rx_ms[i] = now;
+            RM_Studio_PushRx(&s_rm_studio_rx_byte[i], 1U);
+        }
+        (void)HAL_UART_Receive_IT(huart, &s_rm_studio_rx_byte[i], 1U);
+        return;
     }
 }
 
@@ -507,7 +554,10 @@ void RM_StudioBoardInit(void)
 
     RM_STUDIO_REG(RM_StudioRegisterVehicleState(&RM_StudioVehicleStateHook));
 
-    /* 默认：huart1 + HAL_GetTick + RAM Flash 回退。
+    /* 发送走双口适配（UART10/UART7 中当前活动的那个）。 */
+    RM_STUDIO_REG(RM_StudioRegisterUartWrite(&RM_StudioUartWrite));
+
+    /* 默认：HAL_GetTick + RAM Flash 回退。
      * 接入真实 Flash 后可在 RM_StudioInit() 前注册：
      *   RM_STUDIO_REG(RM_StudioRegisterStorage(FlashRead, FlashErase,
      *                                          FlashWrite, 4096));
@@ -517,6 +567,6 @@ void RM_StudioBoardInit(void)
 
     RM_StudioInit();
 
-    /* 启动 UART1 接收中断。 */
+    /* 启动 UART10 和 UART7 接收中断。 */
     RM_StudioStartUartRx();
 }

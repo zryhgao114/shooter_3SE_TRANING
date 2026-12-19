@@ -102,12 +102,12 @@ kp/ki/kd 范围配置好；需要其他范围/步长/单次最大变化时调用
 
 ### 3.1 UART
 
-默认实现使用 `huart1` 和阻塞式 `HAL_UART_Transmit`，超时 100 ms：
+默认实现使用 `huart10` 和阻塞式 `HAL_UART_Transmit`，超时 100 ms：
 
 - 在 `RM_Studio.h` 或编译参数中覆盖 `RM_STUDIO_UART_HANDLE` 可以改串口。
-- 调试串口的波特率需要和 PC 端一致（例如 115200）。
+- 调试串口的波特率需要和 PC 端一致（例如 921600）。
 - 建议这个串口专用于 RM Studio，不要和裁判系统等高实时/专有协议共用。
-- 默认 TX 是阻塞的，在最坏 512 字节约 44 ms（115200 bps）。若不能接受，可以
+- 默认 TX 是阻塞的，在最坏 512 字节约 5.6 ms（921600 bps）。若不能接受，可以
   注册自己的发送函数，但必须遵守下面的约定：
 
 ```cpp
@@ -117,7 +117,7 @@ static bool MyUartSend(const uint8_t* data, uint16_t len)
      * 如果使用 DMA/中断发送，必须先把 data 拷贝到自己的发送缓冲；
      * 因为库在返回 true 后就会认为帧已经发送完成。
      * 返回 false 时库会在下一次 ProcessOneSlice 从帧头重试。 */
-    return HAL_UART_Transmit(&huart1, (uint8_t*)data, len, 100) == HAL_OK;
+    return HAL_UART_Transmit(&huart10, (uint8_t*)data, len, 100) == HAL_OK;
 }
 
 RM_StudioRegisterUartWrite(MyUartSend);
@@ -133,16 +133,16 @@ static uint8_t s_rx_byte;
 /* 在启动某个任务之前调用一次 */
 static void StartStudioRx(void)
 {
-    HAL_UART_Receive_IT(&huart1, &s_rx_byte, 1);
+    HAL_UART_Receive_IT(&huart10, &s_rx_byte, 1);
 }
 
 /* 如果工程里已经有 HAL_UART_RxCpltCallback，请把下面的内容合并进去，
  * 不要定义第二个同名函数。 */
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef* huart)
 {
-    if (huart == &huart1) {
+    if (huart == &huart10) {
         RM_Studio_PushRx(&s_rx_byte, 1);
-        HAL_UART_Receive_IT(&huart1, &s_rx_byte, 1);
+        HAL_UART_Receive_IT(&huart10, &s_rx_byte, 1);
     }
 }
 ```
@@ -258,7 +258,7 @@ void Task_RMStudio(void* argument)
 
 ## 6. 快速自检
 
-可以先用 `RM_STUDIO_RAM_STORAGE_FALLBACK=1`、默认 `huart1` 和上文的接收回调把
+可以先用 `RM_STUDIO_RAM_STORAGE_FALLBACK=1`、默认 `huart10` 和上文的接收回调把
 链路跑通，再逐项替换真实 Flash、车辆状态和时钟：
 
 1. PC 发送 `Hello`，确认能收到 Tune 与 Monitor 的响应。

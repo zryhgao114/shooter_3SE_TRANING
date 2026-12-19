@@ -1,0 +1,57 @@
+cmsis-tools-environment:
+    version: 1.1.0
+    generated-by: arm.cmsis-csolution version 1.74.0
+    solution: ../dm_mcV610.csolution.yml
+    environment:
+        path:
+            - c:/Users/赵睿/.vscode/extensions/arm.vscode-cmsis-debugger-1.12.0-win32-x64/tools/pyocd
+            - c:/Users/赵睿/.vscode/extensions/arm.cmsis-csolution-1.74.0-win32-x64/tools/cmsis-toolbox/bin
+            - e:/ArmTools/vcpkg/artifacts/2139c4c6/tools.kitware.cmake/3.31.12/bin
+            - e:/ArmTools/vcpkg/artifacts/2139c4c6/tools.ninja.build.ninja/1.13.2
+            - e:/ArmTools/vcpkg/artifacts/2139c4c6/compilers.arm.armclang/6.24.0/bin
+            - c:/Users/赵睿/.vscode/extensions/arm.vscode-cmsis-debugger-1.12.0-win32-x64/tools/gdb/bin
+        variables:
+            AC6_TOOLCHAIN_6_19_0: C:/Keil_v5/ARM/ARMCLANG/bin
+            AC6_TOOLCHAIN_6_24_0: e:/ArmTools/vcpkg/artifacts/2139c4c6/compilers.arm.armclang/6.24.0/bin/
+            cmake: e:/ArmTools/vcpkg/artifacts/2139c4c6/tools.kitware.cmake/3.31.12/bin/cmake.exe
+            cmake_gui: e:/ArmTools/vcpkg/artifacts/2139c4c6/tools.kitware.cmake/3.31.12/bin/cmake-gui.exe
+            CMSIS_PACK_ROOT: C:/Users/赵睿/AppData/Local/stm32cube/packs
+            ctest: e:/ArmTools/vcpkg/artifacts/2139c4c6/tools.kitware.cmake/3.31.12/bin/ctest.exe
+            ninja: e:/ArmTools/vcpkg/artifacts/2139c4c6/tools.ninja.build.ninja/1.13.2/ninja.exe
+    tools:
+        - name: pyOCD
+          version: v0.47.0
+          origin: built-in
+          provider:
+              type: vscode-extension
+              id: arm.vscode-cmsis-debugger
+          directory: c:/Users/赵睿/.vscode/extensions/arm.vscode-cmsis-debugger-1.12.0-win32-x64/tools/pyocd
+          manual: https://pyocd.io/docs/
+        - name: CMSIS-Toolbox
+          version: 2.16.0-1-g6b2dc5e
+          origin: built-in
+          provider:
+              type: vscode-extension
+              id: arm.cmsis-csolution
+          directory: c:/Users/赵睿/.vscode/extensions/arm.cmsis-csolution-1.74.0-win32-x64/tools/cmsis-toolbox/bin
+          manual: https://open-cmsis-pack.github.io/cmsis-toolbox/
+        - name: Arm GNU GDB
+          version: 15.3.1
+          origin: built-in
+          provider:
+              type: vscode-extension
+              id: arm.vscode-cmsis-debugger
+          directory: c:/Users/赵睿/.vscode/extensions/arm.vscode-cmsis-debugger-1.12.0-win32-x64/tools/gdb/bin
+          manual: https://developer.arm.com/Tools%20and%20Software/GNU%20Toolchain
+        - name: vcpkg\artifacts\2139c4c6\tools.kitware.cmake\3.31.12\bin
+          origin: installed
+          provider:
+              type: vcpkg
+              id: arm.environment-manager
+          directory: e:/ArmTools/vcpkg/artifacts/2139c4c6/tools.kitware.cmake/3.31.12
+        - name: vcpkg\artifacts\2139c4c6\tools.ninja.build.ninja\1.13.2
+          origin: installed
+          provider:
+              type: vcpkg
+              id: arm.environment-manager
+          directory: e:/ArmTools/vcpkg/artifacts/2139c4c6/tools.ninja.build.ninja

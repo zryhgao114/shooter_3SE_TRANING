@@ -1,0 +1,31 @@
+# ninja log v7
+5	372	8193733786971552	dm_mcV610+dm_mcV610/src/dm_mcV610+dm_mcV610-stamp/dm_mcV610+dm_mcV610-mkdir	3d0a104cc16d6780
+5	372	8193733786971552	E:/bots teach/RM/github/new_shooter_testing/shooter_3SE_TRANING/Shooter/MDK-ARM/tmp/dm_mcV610/default/dm_mcV610+dm_mcV610/src/dm_mcV610+dm_mcV610-stamp/dm_mcV610+dm_mcV610-mkdir	3d0a104cc16d6780
+372	592	8193733789064626	dm_mcV610+dm_mcV610/src/dm_mcV610+dm_mcV610-stamp/dm_mcV610+dm_mcV610-download	9651054276bff6f
+372	592	8193733789064626	E:/bots teach/RM/github/new_shooter_testing/shooter_3SE_TRANING/Shooter/MDK-ARM/tmp/dm_mcV610/default/dm_mcV610+dm_mcV610/src/dm_mcV610+dm_mcV610-stamp/dm_mcV610+dm_mcV610-download	9651054276bff6f
+593	803	8193733791148801	dm_mcV610+dm_mcV610/src/dm_mcV610+dm_mcV610-stamp/dm_mcV610+dm_mcV610-update	52076fd69465116f
+593	803	8193733791148801	E:/bots teach/RM/github/new_shooter_testing/shooter_3SE_TRANING/Shooter/MDK-ARM/tmp/dm_mcV610/default/dm_mcV610+dm_mcV610/src/dm_mcV610+dm_mcV610-stamp/dm_mcV610+dm_mcV610-update	52076fd69465116f
+803	976	8193733793042555	dm_mcV610+dm_mcV610/src/dm_mcV610+dm_mcV610-stamp/dm_mcV610+dm_mcV610-patch	8d1a0adb9e3ba0c9
+803	976	8193733793042555	E:/bots teach/RM/github/new_shooter_testing/shooter_3SE_TRANING/Shooter/MDK-ARM/tmp/dm_mcV610/default/dm_mcV610+dm_mcV610/src/dm_mcV610+dm_mcV610-stamp/dm_mcV610+dm_mcV610-patch	8d1a0adb9e3ba0c9
+976	15207	8193733935387713	dm_mcV610+dm_mcV610/src/dm_mcV610+dm_mcV610-stamp/dm_mcV610+dm_mcV610-configure	9621fd43500424a1
+976	15207	8193733935387713	E:/bots teach/RM/github/new_shooter_testing/shooter_3SE_TRANING/Shooter/MDK-ARM/tmp/dm_mcV610/default/dm_mcV610+dm_mcV610/src/dm_mcV610+dm_mcV610-stamp/dm_mcV610+dm_mcV610-configure	9621fd43500424a1
+15207	15681	8193733935460131	dm_mcV610+dm_mcV610/src/dm_mcV610+dm_mcV610-stamp/dm_mcV610+dm_mcV610-database	b4c89a5fa8d2376f
+15207	15681	8193733935460131	E:/bots teach/RM/github/new_shooter_testing/shooter_3SE_TRANING/Shooter/MDK-ARM/tmp/dm_mcV610/default/dm_mcV610+dm_mcV610/src/dm_mcV610+dm_mcV610-stamp/dm_mcV610+dm_mcV610-database	b4c89a5fa8d2376f
+2	3160	8193734736430093	dm_mcV610+dm_mcV610/src/dm_mcV610+dm_mcV610-stamp/dm_mcV610+dm_mcV610-build	d78772aee9aa6403
+2	3160	8193734736430093	E:/bots teach/RM/github/new_shooter_testing/shooter_3SE_TRANING/Shooter/MDK-ARM/out/dm_mcV610/dm_mcV610/dm_mcV610.axf	d78772aee9aa6403
+2	3160	8193734736430093	E:/bots teach/RM/github/new_shooter_testing/shooter_3SE_TRANING/Shooter/MDK-ARM/out/dm_mcV610/dm_mcV610/compile_commands.json	d78772aee9aa6403
+2	3160	8193734736430093	E:/bots teach/RM/github/new_shooter_testing/shooter_3SE_TRANING/Shooter/MDK-ARM/out/dm_mcV610/dm_mcV610/compile_macros_c.h	d78772aee9aa6403
+2	3160	8193734736430093	E:/bots teach/RM/github/new_shooter_testing/shooter_3SE_TRANING/Shooter/MDK-ARM/out/dm_mcV610/dm_mcV610/compile_macros_cxx.h	d78772aee9aa6403
+2	3160	8193734736430093	E:/bots teach/RM/github/new_shooter_testing/shooter_3SE_TRANING/Shooter/MDK-ARM/tmp/dm_mcV610/default/dm_mcV610+dm_mcV610/src/dm_mcV610+dm_mcV610-stamp/dm_mcV610+dm_mcV610-build	d78772aee9aa6403
+3161	3292	8193734768016188	dm_mcV610+dm_mcV610/src/dm_mcV610+dm_mcV610-stamp/dm_mcV610+dm_mcV610-database	b4c89a5fa8d2376f
+3161	3292	8193734768016188	E:/bots teach/RM/github/new_shooter_testing/shooter_3SE_TRANING/Shooter/MDK-ARM/tmp/dm_mcV610/default/dm_mcV610+dm_mcV610/src/dm_mcV610+dm_mcV610-stamp/dm_mcV610+dm_mcV610-database	b4c89a5fa8d2376f
+3179	3300	8193734769343062	dm_mcV610+dm_mcV610/src/dm_mcV610+dm_mcV610-stamp/dm_mcV610+dm_mcV610-executes	e2d25f1d9932354f
+3179	3300	8193734769343062	E:/bots teach/RM/github/new_shooter_testing/shooter_3SE_TRANING/Shooter/MDK-ARM/tmp/dm_mcV610/default/dm_mcV610+dm_mcV610/src/dm_mcV610+dm_mcV610-stamp/dm_mcV610+dm_mcV610-executes	e2d25f1d9932354f
+3301	3362	8193734769384740	dm_mcV610+dm_mcV610/src/dm_mcV610+dm_mcV610-stamp/dm_mcV610+dm_mcV610-install	733cdbe432bdb9d6
+3301	3362	8193734769384740	E:/bots teach/RM/github/new_shooter_testing/shooter_3SE_TRANING/Shooter/MDK-ARM/tmp/dm_mcV610/default/dm_mcV610+dm_mcV610/src/dm_mcV610+dm_mcV610-stamp/dm_mcV610+dm_mcV610-install	733cdbe432bdb9d6
+3362	3466	8193734770974154	dm_mcV610+dm_mcV610/src/dm_mcV610+dm_mcV610-stamp/dm_mcV610+dm_mcV610-test	a0230ce32bbefb28
+3362	3466	8193734770974154	E:/bots teach/RM/github/new_shooter_testing/shooter_3SE_TRANING/Shooter/MDK-ARM/tmp/dm_mcV610/default/dm_mcV610+dm_mcV610/src/dm_mcV610+dm_mcV610-stamp/dm_mcV610+dm_mcV610-test	a0230ce32bbefb28
+3466	3610	8193734772433778	CMakeFiles/dm_mcV610+dm_mcV610-complete	9d7c91843c3f84a5
+3466	3610	8193734772433778	dm_mcV610+dm_mcV610/src/dm_mcV610+dm_mcV610-stamp/dm_mcV610+dm_mcV610-done	9d7c91843c3f84a5
+3466	3610	8193734772433778	E:/bots teach/RM/github/new_shooter_testing/shooter_3SE_TRANING/Shooter/MDK-ARM/tmp/dm_mcV610/default/CMakeFiles/dm_mcV610+dm_mcV610-complete	9d7c91843c3f84a5
+3466	3610	8193734772433778	E:/bots teach/RM/github/new_shooter_testing/shooter_3SE_TRANING/Shooter/MDK-ARM/tmp/dm_mcV610/default/dm_mcV610+dm_mcV610/src/dm_mcV610+dm_mcV610-stamp/dm_mcV610+dm_mcV610-done	9d7c91843c3f84a5

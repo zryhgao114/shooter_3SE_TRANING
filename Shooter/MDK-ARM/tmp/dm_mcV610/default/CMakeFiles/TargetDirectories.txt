@@ -1,0 +1,8 @@
+E:/bots teach/RM/github/new_shooter_testing/shooter_3SE_TRANING/Shooter/MDK-ARM/tmp/dm_mcV610/default/CMakeFiles/database.dir
+E:/bots teach/RM/github/new_shooter_testing/shooter_3SE_TRANING/Shooter/MDK-ARM/tmp/dm_mcV610/default/CMakeFiles/dm_mcV610+dm_mcV610.dir
+E:/bots teach/RM/github/new_shooter_testing/shooter_3SE_TRANING/Shooter/MDK-ARM/tmp/dm_mcV610/default/CMakeFiles/dm_mcV610+dm_mcV610-build.dir
+E:/bots teach/RM/github/new_shooter_testing/shooter_3SE_TRANING/Shooter/MDK-ARM/tmp/dm_mcV610/default/CMakeFiles/dm_mcV610+dm_mcV610-configure.dir
+E:/bots teach/RM/github/new_shooter_testing/shooter_3SE_TRANING/Shooter/MDK-ARM/tmp/dm_mcV610/default/CMakeFiles/dm_mcV610+dm_mcV610-executes.dir
+E:/bots teach/RM/github/new_shooter_testing/shooter_3SE_TRANING/Shooter/MDK-ARM/tmp/dm_mcV610/default/CMakeFiles/dm_mcV610+dm_mcV610-database.dir
+E:/bots teach/RM/github/new_shooter_testing/shooter_3SE_TRANING/Shooter/MDK-ARM/tmp/dm_mcV610/default/CMakeFiles/edit_cache.dir
+E:/bots teach/RM/github/new_shooter_testing/shooter_3SE_TRANING/Shooter/MDK-ARM/tmp/dm_mcV610/default/CMakeFiles/rebuild_cache.dir

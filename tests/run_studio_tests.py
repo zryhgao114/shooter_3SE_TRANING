@@ -1,4 +1,4 @@
-"""Exercise RM Studio board adapter (UART1) with the real protocol library and pitch DM4310 blocks."""
+"""Exercise RM Studio board adapter (UART10) with the real protocol library and pitch DM4310 blocks."""
 from pathlib import Path
 import subprocess
 import tempfile

@@ -1,0 +1,11 @@
+# Target labels
+ dm_mcV610+dm_mcV610
+# Source files and their labels
+E:/bots teach/RM/github/new_shooter_testing/shooter_3SE_TRANING/Shooter/MDK-ARM/tmp/dm_mcV610/default/CMakeFiles/dm_mcV610+dm_mcV610-build
+E:/bots teach/RM/github/new_shooter_testing/shooter_3SE_TRANING/Shooter/MDK-ARM/tmp/dm_mcV610/default/CMakeFiles/dm_mcV610+dm_mcV610-build.rule
+E:/bots teach/RM/github/new_shooter_testing/shooter_3SE_TRANING/Shooter/MDK-ARM/tmp/dm_mcV610/default/dm_mcV610+dm_mcV610/src/dm_mcV610+dm_mcV610-stamp/dm_mcV610+dm_mcV610-build.rule
+E:/bots teach/RM/github/new_shooter_testing/shooter_3SE_TRANING/Shooter/MDK-ARM/tmp/dm_mcV610/default/dm_mcV610+dm_mcV610/src/dm_mcV610+dm_mcV610-stamp/dm_mcV610+dm_mcV610-configure.rule
+E:/bots teach/RM/github/new_shooter_testing/shooter_3SE_TRANING/Shooter/MDK-ARM/tmp/dm_mcV610/default/dm_mcV610+dm_mcV610/src/dm_mcV610+dm_mcV610-stamp/dm_mcV610+dm_mcV610-patch.rule
+E:/bots teach/RM/github/new_shooter_testing/shooter_3SE_TRANING/Shooter/MDK-ARM/tmp/dm_mcV610/default/dm_mcV610+dm_mcV610/src/dm_mcV610+dm_mcV610-stamp/dm_mcV610+dm_mcV610-update.rule
+E:/bots teach/RM/github/new_shooter_testing/shooter_3SE_TRANING/Shooter/MDK-ARM/tmp/dm_mcV610/default/dm_mcV610+dm_mcV610/src/dm_mcV610+dm_mcV610-stamp/dm_mcV610+dm_mcV610-download.rule
+E:/bots teach/RM/github/new_shooter_testing/shooter_3SE_TRANING/Shooter/MDK-ARM/tmp/dm_mcV610/default/dm_mcV610+dm_mcV610/src/dm_mcV610+dm_mcV610-stamp/dm_mcV610+dm_mcV610-mkdir.rule
