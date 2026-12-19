@@ -4,8 +4,8 @@
 /* 本头文件用到 motor_t / motor_control_mode / QueueHandle_t，必须自包含 */
 #include "motor_init.h"
 
-//shooter 摩擦轮，3个C620共用0x200一帧
-#define SHOOTER_FRIC_CAN_INDEX        SYSTEM_CAN2_INDEX
+//shooter 摩擦轮，3个C620共用0x200一帧；与 pitch DM4310 共 CAN1
+#define SHOOTER_FRIC_CAN_INDEX        SYSTEM_CAN1_INDEX
 #define SHOOTER_FRIC_TX_ID            0x200U
 #define SHOOTER_FRIC_MASK             0x700U
 #define SHOOTER_FRIC_MOTOR_TYPE       MOTOR_3508
@@ -20,6 +20,7 @@
 #define SHOOTER_FRIC_SPEED_KP           15.0f
 #define SHOOTER_FRIC_SPEED_KI           0.1f
 #define SHOOTER_FRIC_SPEED_KD           0.0f
+#define SHOOTER_FILTER_PARAM            0.3f
 #define SHOOTER_FRIC_SPEED_OUT_MAX      16000.0f
 #define SHOOTER_FRIC_SPEED_INT_MAX      30000.0f
 

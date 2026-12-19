@@ -12,7 +12,6 @@ static uint8_t rc_dma_buf[RC_DMA_BUF_SIZE]
 
 RC_Ctrl_t rc_ctrl;
 static volatile uint32_t rc_last_frame_tick;
-static uint8_t rc_arm_ready;
 
 static void RemoteStartRx(void)
 {
@@ -73,7 +72,6 @@ void Remote_Init(void)
 {
     memset(&rc_ctrl, 0, sizeof(rc_ctrl));
     rc_last_frame_tick = 0U;
-    rc_arm_ready = 0U;
     RemoteStartRx();
 }
 
@@ -137,6 +135,11 @@ void Remote_Update(void)
     /* 双上保护优先于解锁：双上时 armed 恒为 0，任务侧全部 Release。
      * 右拨中档(ROUGH)或下档(FINE)都允许一次解锁；上档仍是 LOCKED。 */
     RC_ApplyProtect(&rc_ctrl);
+    if (rc_ctrl.online != 0U && rc_ctrl.protect == 0U &&
+        (rc_ctrl.rc.s2 == RC_SW_MID || rc_ctrl.rc.s2 == RC_SW_DOWN))
+    {
+        rc_ctrl.armed = 1U;
+    }
     if (rc_ctrl.online != 0U &&
         (uint32_t)(HAL_GetTick() - rc_last_frame_tick) >= RC_OFFLINE_TIMEOUT_MS)
     {
@@ -144,21 +147,6 @@ void Remote_Update(void)
         memset(&rc_ctrl, 0, sizeof(rc_ctrl));
         rc_ctrl.rc.s1 = RC_SW_MID;
         rc_ctrl.rc.s2 = RC_SW_MID;
-        rc_arm_ready = 0U;
-    }
-    const bool neutral = rc_ctrl.rc.ch0 > -10 && rc_ctrl.rc.ch0 < 10 &&
-                         rc_ctrl.rc.ch1 > -10 && rc_ctrl.rc.ch1 < 10 &&
-                         rc_ctrl.rc.ch2 > -10 && rc_ctrl.rc.ch2 < 10 &&
-                         rc_ctrl.rc.ch3 > -10 && rc_ctrl.rc.ch3 < 10;
-    if (rc_ctrl.online != 0U && rc_ctrl.rc.s1 == RC_SW_UP &&
-        rc_ctrl.rc.s2 == RC_SW_UP && neutral)
-        rc_arm_ready = 1U;
-    if (rc_ctrl.online != 0U && rc_ctrl.protect == 0U && rc_arm_ready &&
-        rc_ctrl.rc.s1 == RC_SW_UP && neutral &&
-        (rc_ctrl.rc.s2 == RC_SW_MID || rc_ctrl.rc.s2 == RC_SW_DOWN))
-    {
-        rc_ctrl.armed = 1U;
-        rc_arm_ready = 0U;
     }
     __set_PRIMASK(primask);
 }

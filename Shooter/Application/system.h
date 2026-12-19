@@ -38,9 +38,36 @@ typedef struct
     rc_state_t     rc_state;
     shoot_state_t  shoot_state;
 
-    float gymba_yaw_speed;      /* 云台 yaw 目标角速度，rad/s */
-    float gymba_pitch_speed;    /* 云台 pitch 目标角速度，rad/s */
     float shoot_speed;          /* 摩擦轮目标，电机转子 rpm */
+
+    /* 云台角度映射：摇杆满量程时，每个 1ms 控制周期累加的角度步长（rad）。 */
+    float gymba_yaw_angle_step;
+    float gymba_pitch_angle_step;
+
+    // 原速度映射参数（保留注释，已改用角度步长映射）：
+    // float gymba_yaw_speed;      /* 云台 yaw 目标角速度，rad/s */
+    // float gymba_pitch_speed;    /* 云台 pitch 目标角速度，rad/s */
+
+    /* 可通过 RM Studio 在线调节的档位设置（StateUpdate 使用这些变量）。 */
+    // 原速度档位参数（保留注释，已改用角度步长映射）：
+    // float rough_yaw_speed;      /* ROUGH 档 yaw 角速度，rad/s */
+    // float fine_yaw_speed;       /* FINE 档 yaw 角速度，rad/s */
+    // float rough_pitch_speed;    /* ROUGH 档 pitch 角速度，rad/s */
+    // float fine_pitch_speed;     /* FINE 档 pitch 角速度，rad/s */
+    float rough_yaw_angle_step;      /* ROUGH 档 yaw 每 1ms 角度步长，rad */
+    float fine_yaw_angle_step;       /* FINE 档 yaw 每 1ms 角度步长，rad */
+    float rough_pitch_angle_step;    /* ROUGH 档 pitch 每 1ms 角度步长，rad */
+    float fine_pitch_angle_step;     /* FINE 档 pitch 每 1ms 角度步长，rad */
+
+    /* 云台速度环前馈系数：对应档位摇杆满量程时附加到速度环输出的值。
+     * Yaw 与 Pitch 单位均为 N*m。 */
+    float rough_yaw_feedforward;
+    float fine_yaw_feedforward;
+    float rough_pitch_feedforward;
+    float fine_pitch_feedforward;
+
+    float ready_shoot_speed;    /* READY 档摩擦轮目标，电机转子 rpm */
+    float push_shoot_speed;     /* PUSH 档摩擦轮目标，电机转子 rpm */
 } system_state_t;
 
 extern system_state_t state;
@@ -50,9 +77,9 @@ extern RC_Ctrl_t      now;      /* 遥控快照，StateUpdate 里更新 */
  * 二、CAN 索引 / 任务周期 / 任务句柄 / 栈和优先级
  * ============================================================ */
 
+/* CAN1：pitch DM4310 + 3 个摩擦轮 DJI3508；CAN2：yaw DM6006 + 拨盘 DM4310 */
 #define SYSTEM_CAN1_INDEX       0U
 #define SYSTEM_CAN2_INDEX       1U
-#define SYSTEM_CAN3_INDEX       2U
 
 #define TASK_TRANSMIT_PERIOD_MS 10U
 
@@ -69,24 +96,40 @@ extern TaskHandle_t   RemoteTaskHandle;
 #define CAN_TRANSMIT_SIZE          256U
 #define TASK_DECISION_SIZE         256U
 #define REMOTE_TASK_SIZE           256U
+#define RM_STUDIOTASK_SIZE         512U
 
-#define SHOOT_TASK_PRIORITY          3U
-#define GYMBA_YASK_PRIORITY          3U
+#define SHOOT_TASK_PRIORITY          4U
+#define GYMBA_YASK_PRIORITY          4U
 #define UART_TRANSMIT_PRIORITY       2U
 #define CAN_TRANSMIT_PRIORITY        5U
 #define TASK_DECISION_PRIORITY       4U
 #define REMOTE_TASK_PRIORITY         4U
+#define RM_STUDIOTASK_PRIORITY       3U
 
 /* ============================================================
  * 三、调试要改的参数
  *    调车时基本只动这一段；模块内部不再各自写一份默认值。
  * ============================================================ */
 
-/* ---- 云台：ROUGH=快，FINE=慢；单位 rad/s（摇杆满行程对应的目标角速度） ---- */
-#define ROUGH_GYMBA_YAW_SPEED       3.0f
-#define FINE_GYMBA_YAW_SPEED        2.0f
-#define ROUGH_GYMBA_PITCH_SPEED     2.0f
-#define FINE_GYMBA_PITCH_SPEED      1.0f
+/* ---- 原云台速度映射参数（保留注释，已改用角度步长映射）： */
+// #define ROUGH_GYMBA_YAW_SPEED       4.0f
+// #define FINE_GYMBA_YAW_SPEED        2.0f
+// #define ROUGH_GYMBA_PITCH_SPEED     2.0f
+// #define FINE_GYMBA_PITCH_SPEED      1.0f
+
+/* 云台速度环前馈缺省值（运行期可在 RM Studio 的 Gimbal 组调整）。 */
+#define ROUGH_GYMBA_YAW_FOR_SPEED      1.0f
+#define FINE_GYMBA_YAW_FOR_SPEED       0.5f
+#define ROUGH_GYMBA_PITCH_FOR_SPEED    0.5f
+#define FINE_GYMBA_PITCH_FOR_SPEED     0.2f
+
+/* ---- 云台：角度映射；摇杆满量程时每个 1ms 控制周期累加的角度步长，单位 rad ----
+ * ROUGH 档步长大于 FINE 档；默认值相当于原速度默认值 × 0.001s。
+ * yaw 不设绝对角度上限；pitch 到 GYMBA_PITCH_MIN_DEG/MAX_DEG 后停止。 */
+#define ROUGH_GYMBA_YAW_ANGLE_STEP      0.004f
+#define FINE_GYMBA_YAW_ANGLE_STEP       0.002f
+#define ROUGH_GYMBA_PITCH_ANGLE_STEP    0.002f
+#define FINE_GYMBA_PITCH_ANGLE_STEP     0.001f
 
 #define GYMBA_PERIOD_S              0.001f
 #define GYMBA_RC_STICK_MAX          660.0f
@@ -95,8 +138,7 @@ extern TaskHandle_t   RemoteTaskHandle;
 /* yaw 不做绝对角度限制：目标角可连续累加，实现 360° 及以上旋转。
  * 注意 DM6006 的 MIT 位置字段量程是 ±12.5rad，控制层会自动取最近的一圈。 */
 
-/* pitch 电机输出轴角度（度，相对运行时标定零位），暂沿用旧范围。
- * 新机构采用连杆，轴角不等于炮管俯仰角；CAD 未定义角度限位，需实测硬止挡。 */
+/* pitch 机械限位（度，电机协议位置乘方向后的坐标） */
 #define GYMBA_PITCH_MIN_DEG         (-15.0f)
 #define GYMBA_PITCH_MAX_DEG         (37.5f)
 #define GYMBA_PITCH_TRIP_MARGIN_DEG 2.0f
@@ -111,7 +153,7 @@ extern TaskHandle_t   RemoteTaskHandle;
 #define GYMBA_YAW_CENTER_MS         150U
 #define GYMBA_YAW_STALL_REVERSE     0.30f
 
-/* 反馈超时 / DM 补使能周期 */
+/* 反馈超时 / DM 补使能周期（yaw 与 pitch 共用） */
 #define GYMBA_FB_TIMEOUT_MS         20U
 #define GYMBA_DM_ENABLE_PERIOD_MS   500U
 
@@ -129,5 +171,7 @@ extern TaskHandle_t   RemoteTaskHandle;
 
 #define SHOOT_FB_TIMEOUT_MS         20U
 #define SHOOT_DM_ENABLE_PERIOD_MS   500U
+
+#define COLLECET_FLAG               0           //用于启动数据收集
 
 #endif

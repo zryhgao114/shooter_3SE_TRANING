@@ -94,7 +94,7 @@ typedef struct
 extern motor_t DJI3508[3];
 extern motor_t DM6006;
 extern motor_t DM4310;
-extern motor_t MG6012_i8;
+extern motor_t DM4310_Pitch;
 
 void MotorInit(void);
 

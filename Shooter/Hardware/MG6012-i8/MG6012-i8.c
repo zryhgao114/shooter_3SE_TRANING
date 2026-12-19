@@ -12,10 +12,6 @@ motor_t MG6012_i8;
 static pid_type pid_mg6012_pos;
 static pid_type pid_mg6012_speed;
 
-//机械零位对应的编码器值，运行时可调用 MG6012_i8SetZero() 重新标定
-static uint16_t mg6012_zero_encoder = (uint16_t)GIMBAL_PITCH_ZERO_POINT;
-static uint16_t mg6012_last_encoder = 0U;
-static uint8_t  mg6012_encoder_valid = 0U;
 static float    mg6012_speed_lpf = 0.0f;
 
 void MGMotorInit(motor_t *motor)
@@ -36,18 +32,16 @@ void MGMotorInit(motor_t *motor)
 
     PID_Init(motor->positionPID,
              GIMBAL_PITCH_POS_KP, GIMBAL_PITCH_POS_KI, GIMBAL_PITCH_POS_KD,
-             GIMBAL_PITCH_POS_OUT_MAX, GIMBAL_PITCH_POS_INT_MAX);   //out_max, int_max
+             GIMBAL_PITCH_POS_OUT_MAX, GIMBAL_PITCH_POS_INT_MAX, GIMBAL_PITCH_POS_FILTER_PARAM);   //out_max, int_max
 
     PID_Init(motor->speedPID,
              GIMBAL_PITCH_SPEED_KP, GIMBAL_PITCH_SPEED_KI, GIMBAL_PITCH_SPEED_KD,
-             GIMBAL_PITCH_SPEED_OUT_MAX, GIMBAL_PITCH_SPEED_INT_MAX);
+             GIMBAL_PITCH_SPEED_OUT_MAX, GIMBAL_PITCH_SPEED_INT_MAX, GIMBAL_PITCH_SPEED_FILTER_PARAM);
 
     motor->targetangle = 0.0f;
     motor->targetrotationrate = 0.0f;
     motor->out = 0;
 
-    mg6012_last_encoder = 0U;
-    mg6012_encoder_valid = 0U;
     mg6012_speed_lpf = 0.0f;
 }
 
@@ -79,11 +73,9 @@ void MG6012_i8Motor_ParaHandle(motor_t *mot, uint8_t adata[])
     uint16_t encoder  = (uint16_t)((uint16_t)adata[6] | ((uint16_t)adata[7] << 8));
 
     mot->feedback.Encoder = encoder;
-    mg6012_last_encoder = encoder;
-    mg6012_encoder_valid = 1U;
 
     //编码器是单圈绝对值(0~65535)，相对机械零位换算成 -PI~PI
-    int16_t encoder_delta = (int16_t)(encoder - mg6012_zero_encoder);
+    int16_t encoder_delta = (int16_t)(encoder - (uint16_t)GIMBAL_PITCH_ZERO_POINT);
     mot->realangle = (float)encoder_delta * MG6012_ENC2RAD * (float)mot->dir;
 
     /* 0xA1 反馈 speed_dps 为电机转子转速，除以 8:1 减速比还原输出轴角速度，再做一阶低通滤除齿隙抖动 */
@@ -233,26 +225,6 @@ void MG6012_i8Send(QueueHandle_t can_tx_queue)
     if (can_tx_queue == NULL) return;
 
     (void)xQueueSend(can_tx_queue, &MG6012_i8.can_txframe, 0U);
-}
-
-//把当前机械位置标定为0rad（上电后云台摆到机械零位时调用一次）
-void MG6012_i8SetZero(void)
-{
-    if (mg6012_encoder_valid == 0U) return;
-
-    mg6012_zero_encoder = mg6012_last_encoder;
-    MG6012_i8.realangle = 0.0f;
-
-    if (MG6012_i8.positionPID != NULL)
-    {
-        MG6012_i8.positionPID->integral = 0.0f;
-        MG6012_i8.positionPID->last_error = 0.0f;
-    }
-    if (MG6012_i8.speedPID != NULL)
-    {
-        MG6012_i8.speedPID->integral = 0.0f;
-        MG6012_i8.speedPID->last_error = 0.0f;
-    }
 }
 
 /*

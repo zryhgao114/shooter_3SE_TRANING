@@ -1,245 +1,288 @@
 #include "DM4310_pitch.h"
-#include "system.h"
-#include <math.h>
 #include <string.h>
+#include <math.h>
+#include "motor_init.h"
+#include "PID.h"
+#include "FreeRTOS.h"
+#include "system.h"
+
+/*
+ * 云台 pitch 驱动：DM4310，MIT 协议，FDCAN1。
+ * 结构移植自 main 12.16 的云台 pitch（MG6012-i8，位置环 + 速度环 + 前馈），
+ * 只把电机换为 DM4310：协议帧改为 MIT，单位改为 N*m，限幅/保护阈值按本轴配置。
+ */
 
 motor_t DM4310_Pitch;
-ADRC g_pitch_adrc;
-PitchDMStatus_t g_pitch_dm;
 
-/* ISR publishes only a mailbox; controller and zero offset belong to GymbaTask. */
-static volatile uint8_t rx_data[8];
-static volatile uint32_t rx_count;
-static volatile TickType_t rx_tick;
-static uint32_t consumed;
-static TickType_t feedback_tick;
-static TickType_t over_tick, stall_tick;
-static uint8_t over_active, stall_active;
+//外部PID：位置环 -> 速度环 -> 力矩
+static pid_type pid_pitch_pos;
+static pid_type pid_pitch_speed;
 
-static float decode(uint16_t value, float max, uint8_t bits)
+static uint16_t float_to_uint(float x, float x_min, float x_max, uint8_t bits)
 {
-    return (float)value * (2.0f * max) / (float)((1U << bits) - 1U) - max;
+    if (x < x_min) x = x_min;
+    else if (x > x_max) x = x_max;
+
+    float span = x_max - x_min;
+    return (uint16_t)((x - x_min) * ((float)((1U << bits) - 1U)) / span);
 }
 
-static uint16_t encode(float value, float max, uint8_t bits)
+static float uint_to_float(uint16_t x_int, float x_min, float x_max, uint8_t bits)
 {
-    if (value > max) value = max;
-    if (value < -max) value = -max;
-    return (uint16_t)((value + max) * (float)((1U << bits) - 1U) / (2.0f * max));
+    float span = x_max - x_min;
+    return ((float)x_int) * span / ((float)((1U << bits) - 1U)) + x_min;
 }
 
-static void fault(uint8_t reason)
+//把角度误差折算到 -PI~PI，避免多圈后误差跳变
+static float wrap_pi(float angle)
 {
-    if (g_pitch_dm.fault == PITCH_FAULT_NONE) g_pitch_dm.fault = reason;
-    DM4310_Pitch.protect = 1U;
-}
-
-static void pack_torque(float torque)
-{
-    CAN_TxFrame_t *frame = &DM4310_Pitch.can_txframe;
-    const uint16_t p = encode(0.0f, PITCH_DM_P_MAX, 16);
-    const uint16_t v = encode(0.0f, PITCH_DM_V_MAX, 12);
-    const uint16_t t = encode(torque, PITCH_DM_T_MAX, 12);
-    memset(frame, 0, sizeof(*frame));
-    frame->id = GIMBAL_PITCH_MOTOR_ID;
-    frame->dlc = 8U;
-    frame->data[0] = (uint8_t)(p >> 8);
-    frame->data[1] = (uint8_t)p;
-    frame->data[2] = (uint8_t)(v >> 4);
-    frame->data[3] = (uint8_t)((v & 0xFU) << 4);
-    frame->data[6] = (uint8_t)(t >> 8);
-    frame->data[7] = (uint8_t)t;
-}
-
-void DM4310_PitchRelease(void)
-{
-    DM4310_Pitch.targetangle = DM4310_Pitch.realangle;
-    DM4310_Pitch.targetrotationrate = 0.0f;
-    DM4310_Pitch.out = 0.0f;
-    LADRCReset(&g_pitch_adrc, DM4310_Pitch.realangle, DM4310_Pitch.realrotationrate);
-    over_active = stall_active = 0U;
-    pack_torque(0.0f);
+    angle = fmodf(angle + PITCH_DM_PI, PITCH_DM_TWO_PI);
+    if (angle < 0.0f) angle += PITCH_DM_TWO_PI;
+    return angle - PITCH_DM_PI;
 }
 
 void DM4310_PitchInit(void)
 {
-    memset(&DM4310_Pitch, 0, sizeof(DM4310_Pitch));
-    memset(&g_pitch_dm, 0, sizeof(g_pitch_dm));
-    g_pitch_dm.feedback_lost = 1U;
-    rx_count = consumed = 0U;
-    rx_tick = feedback_tick = 0U;
+    memset(&DM4310_Pitch, 0, sizeof(motor_t));
+
     DM4310_Pitch.type = MOTOR_DM4310;
-    DM4310_Pitch.id = DM4310_Pitch.CAN_id = GIMBAL_PITCH_MOTOR_ID;
-    DM4310_Pitch.dir = GIMBAL_PITCH_DIRECTION > 0 ? FORWARD : REVERSE;
-    DM4310_Pitch.mode = MODE_MIT;
-    DM4310_Pitch.Reductionratio = (uint8_t)GIMBAL_PITCH_GEAR_RATIO;
-    LADRCInitialize(&g_pitch_adrc, GYMBA_PERIOD_S, PITCH_DM_ADRC_R,
-                    PITCH_DM_ADRC_WC, PITCH_DM_ADRC_WO, PITCH_DM_ADRC_B,
-                    PITCH_DM_ADRC_Z3_LIMIT, PITCH_DM_TORQUE_LIMIT, 0.0f, 0.0f);
-    DM4310_PitchRelease();
+    DM4310_Pitch.id = GIMBAL_PITCH_MOTOR_ID;
+    DM4310_Pitch.CAN_id = GIMBAL_PITCH_MOTOR_ID;
+    DM4310_Pitch.dir = (GIMBAL_PITCH_DIRECTION > 0) ? FORWARD : REVERSE;
+    DM4310_Pitch.Reductionratio = 1;
+
+    DM4310_Pitch.positionPID = &pid_pitch_pos;
+    DM4310_Pitch.speedPID = &pid_pitch_speed;
+
+    PID_Init(DM4310_Pitch.positionPID,
+             GIMBAL_PITCH_POS_KP, GIMBAL_PITCH_POS_KI, GIMBAL_PITCH_POS_KD,
+             GIMBAL_PITCH_POS_OUT_MAX, GIMBAL_PITCH_POS_INT_MAX,
+             GIMBAL_PITCH_POS_FILTER_PARAM);
+
+    PID_Init(DM4310_Pitch.speedPID,
+             GIMBAL_PITCH_SPEED_KP, GIMBAL_PITCH_SPEED_KI, GIMBAL_PITCH_SPEED_KD,
+             GIMBAL_PITCH_SPEED_OUT_MAX, GIMBAL_PITCH_SPEED_INT_MAX,
+             GIMBAL_PITCH_SPEED_FILTER_PARAM);
+
+    DM4310_Pitch.targetangle = 0.0f;
+    DM4310_Pitch.targetrotationrate = 0.0f;
+    DM4310_Pitch.out = 0;
+
 }
 
-void DM4310_PitchReceive(const uint8_t data[8])
+/*
+ * 达妙 MIT 反馈帧(8字节)，与拨盘 DM4310 相同：
+ *   data[0]      : 高4位错误码 | 低4位电机ID
+ *   data[1..2]   : 位置 (16bit, ±P_MAX)
+ *   data[3..4]   : 速度 (12bit, ±V_MAX)
+ *   data[4..5]   : 力矩 (12bit, ±T_MAX)
+ *   data[6]      : MOS温度
+ *   data[7]      : 转子温度
+ * realangle 使用电机协议位置乘方向（rad）；目标/限位使用同一坐标系。
+ */
+void DM4310_PitchParaHandle(motor_t *mot, uint8_t adata[])
 {
-    if (data == NULL || (data[0] & 0xFU) != GIMBAL_PITCH_MOTOR_ID) return;
-    for (unsigned i = 0; i < 8U; ++i) rx_data[i] = data[i];
-    rx_tick = xTaskGetTickCountFromISR();
-    ++rx_count;
+    if (mot == NULL || adata == NULL) return;
+    if ((adata[0] & 0x0FU) != (mot->id & 0x0FU)) return;
+
+    mot->feedback.FrameCounter++;
+    mot->error_id = (uint8_t)(adata[0] >> 4);
+    mot->feedback.Temperature = (int16_t)(int8_t)adata[7];
+
+    uint16_t pos_raw = (uint16_t)(((uint16_t)adata[1] << 8) | adata[2]);
+    uint16_t vel_raw = (uint16_t)(((uint16_t)adata[3] << 4) | ((uint16_t)adata[4] >> 4));
+    uint16_t tor_raw = (uint16_t)(((uint16_t)(adata[4] & 0x0FU) << 8) | adata[5]);
+
+    float pos = uint_to_float(pos_raw, PITCH_DM_P_MIN, PITCH_DM_P_MAX, 16);
+    float vel = uint_to_float(vel_raw, PITCH_DM_V_MIN, PITCH_DM_V_MAX, 12);
+    float tor = uint_to_float(tor_raw, PITCH_DM_T_MIN, PITCH_DM_T_MAX, 12);
+
+    mot->realangle = pos * (float)mot->dir;
+    mot->realrotationrate = vel * (float)mot->dir;
+    mot->feedback.Current = (int16_t)(tor * 100.0f);
 }
 
-static uint8_t safe_to_reset(void)
-{
-    return !g_gymba_state.active && (state.rc_state == LOCKED || state.rc_state == PROTECT) &&
-           state.shoot_state == STOP &&
-           !g_pitch_dm.feedback_lost && g_pitch_dm.motor_state <= 1U &&
-           DM4310_Pitch.feedback.Temperature < PITCH_DM_TEMP_LIMIT &&
-           fabsf(DM4310_Pitch.realrotationrate) < 0.1f;
-}
-
-void DM4310_PitchUpdate(void)
-{
-    uint8_t data[8];
-    uint32_t count;
-    TickType_t received;
-    taskENTER_CRITICAL();
-    count = rx_count;
-    received = rx_tick;
-    for (unsigned i = 0; i < 8U; ++i) data[i] = rx_data[i];
-    taskEXIT_CRITICAL();
-
-    if (count != consumed)
-    {
-        consumed = count;
-        feedback_tick = received;
-        const uint16_t p = (uint16_t)((data[1] << 8) | data[2]);
-        const uint16_t v = (uint16_t)((data[3] << 4) | (data[4] >> 4));
-        g_pitch_dm.raw_position = decode(p, PITCH_DM_P_MAX, 16);
-        g_pitch_dm.motor_state = data[0] >> 4;
-        DM4310_Pitch.error_id = g_pitch_dm.motor_state;
-        DM4310_Pitch.feedback.Temperature = data[6] > data[7] ? data[6] : data[7];
-        DM4310_Pitch.realrotationrate = decode(v, PITCH_DM_V_MAX, 12) *
-                                       (float)DM4310_Pitch.dir / GIMBAL_PITCH_GEAR_RATIO;
-        float delta = g_pitch_dm.raw_position - g_pitch_dm.zero_position;
-        /* MIT position wraps at +/-PMAX, not at +/-pi. */
-        if (delta > PITCH_DM_P_MAX) delta -= 2.0f * PITCH_DM_P_MAX;
-        if (delta < -PITCH_DM_P_MAX) delta += 2.0f * PITCH_DM_P_MAX;
-        DM4310_Pitch.realangle = delta * (float)DM4310_Pitch.dir / GIMBAL_PITCH_GEAR_RATIO;
-        DM4310_Pitch.feedback.FrameCounter = count;
-        if (g_pitch_dm.motor_state > 1U ||
-            DM4310_Pitch.feedback.Temperature >= PITCH_DM_TEMP_LIMIT)
-            fault(PITCH_FAULT_MOTOR);
-    }
-    g_pitch_dm.feedback_lost = consumed == 0U ||
-        (TickType_t)(xTaskGetTickCount() - feedback_tick) >= pdMS_TO_TICKS(GYMBA_FB_TIMEOUT_MS);
-    if (g_pitch_dm.feedback_lost && g_pitch_dm.calibrated)
-    {
-        g_pitch_dm.calibrated = 0U;
-        fault(PITCH_FAULT_TIMEOUT);
-    }
-    if (g_pitch_dm.calibrated && !g_pitch_dm.feedback_lost &&
-        (DM4310_Pitch.realangle < (GYMBA_PITCH_MIN_DEG - GYMBA_PITCH_TRIP_MARGIN_DEG) * 0.01745329252f ||
-         DM4310_Pitch.realangle > (GYMBA_PITCH_MAX_DEG + GYMBA_PITCH_TRIP_MARGIN_DEG) * 0.01745329252f))
-        fault(PITCH_FAULT_LIMIT);
-    if (g_pitch_dm.zero_request)
-    {
-        g_pitch_dm.zero_request = 0U;
-        if (safe_to_reset())
-        {
-            g_pitch_dm.zero_position = g_pitch_dm.raw_position;
-            g_pitch_dm.calibrated = 1U;
-            DM4310_Pitch.realangle = 0.0f;
-            DM4310_PitchRelease();
-        }
-    }
-    if (g_pitch_dm.reset_request)
-    {
-        g_pitch_dm.reset_request = 0U;
-        if (safe_to_reset() && g_pitch_dm.calibrated &&
-            DM4310_Pitch.realangle >= GYMBA_PITCH_MIN_DEG * 0.01745329252f &&
-            DM4310_Pitch.realangle <= GYMBA_PITCH_MAX_DEG * 0.01745329252f)
-        {
-            g_pitch_dm.fault = PITCH_FAULT_NONE;
-            DM4310_Pitch.protect = 0U;
-            DM4310_PitchRelease();
-        }
-    }
-}
-
-static uint8_t sustained(uint8_t condition, uint8_t *active, TickType_t *start,
-                         uint32_t duration)
-{
-    if (!condition) { *active = 0U; return 0U; }
-    if (!*active) { *active = 1U; *start = xTaskGetTickCount(); }
-    return (TickType_t)(xTaskGetTickCount() - *start) >= pdMS_TO_TICKS(duration);
-}
-
+/*
+ * 每1ms调用一次：
+ *   positionPID: 目标角度 -> 目标转速
+ *   speedPID   : 目标转速 -> 目标力矩
+ * MIT帧里 kp/kd 填0，只用力矩，闭环全部在本工程的PID里做。
+ */
 void DM4310_PitchControl(void)
 {
     motor_t *mot = &DM4310_Pitch;
-    if (g_pitch_dm.feedback_lost || !g_pitch_dm.calibrated || mot->protect ||
-        g_pitch_dm.motor_state != 1U)
+    if (mot->positionPID == NULL || mot->speedPID == NULL) return;
+
+    //1. 位置误差折算到 -PI~PI
+    float angle_error = wrap_pi(mot->targetangle - mot->realangle);
+    float pos_target = mot->realangle + angle_error;
+
+    //2. 位置环 -> 目标转速
+    float target_speed = PID_Calculate(mot->positionPID, pos_target, mot->realangle);
+
+    //3. 速度环 -> 目标力矩（输出限幅即力矩限幅）
+    float target_torque = PID_Calculate(mot->speedPID, target_speed, mot->realrotationrate);
+
+    if (target_torque > GIMBAL_PITCH_SPEED_OUT_MAX)  target_torque = GIMBAL_PITCH_SPEED_OUT_MAX;
+    if (target_torque < -GIMBAL_PITCH_SPEED_OUT_MAX) target_torque = -GIMBAL_PITCH_SPEED_OUT_MAX;
+    if (target_torque > PITCH_DM_T_MAX) target_torque = PITCH_DM_T_MAX;
+    if (target_torque < PITCH_DM_T_MIN) target_torque = PITCH_DM_T_MIN;
+    if (target_speed > PITCH_DM_V_MAX)  target_speed = PITCH_DM_V_MAX;
+    if (target_speed < PITCH_DM_V_MIN)  target_speed = PITCH_DM_V_MIN;
+
+    mot->out = (int16_t)(target_torque * 100.0f);
+
+    //4. 打包 MIT 帧
+    uint16_t pos_tmp = float_to_uint(pos_target * (float)mot->dir, PITCH_DM_P_MIN, PITCH_DM_P_MAX, 16);
+    uint16_t vel_tmp = float_to_uint(target_speed * (float)mot->dir, PITCH_DM_V_MIN, PITCH_DM_V_MAX, 12);
+    uint16_t kp_tmp  = float_to_uint(0.0f, PITCH_DM_KP_MIN, PITCH_DM_KP_MAX, 12);
+    uint16_t kd_tmp  = float_to_uint(0.0f, PITCH_DM_KD_MIN, PITCH_DM_KD_MAX, 12);
+    uint16_t tor_tmp = float_to_uint(target_torque * (float)mot->dir, PITCH_DM_T_MIN, PITCH_DM_T_MAX, 12);
+
+    mot->can_txframe.id = mot->CAN_id;
+    mot->can_txframe.is_extended = 0;   //标准帧，与 0x11 反馈帧一致
+    mot->can_txframe.dlc = 8U;
+
+    mot->can_txframe.data[0] = (uint8_t)(pos_tmp >> 8);
+    mot->can_txframe.data[1] = (uint8_t)(pos_tmp & 0xFFU);
+    mot->can_txframe.data[2] = (uint8_t)(vel_tmp >> 4);
+    mot->can_txframe.data[3] = (uint8_t)(((vel_tmp & 0x0FU) << 4) | ((kp_tmp >> 8) & 0x0FU));
+    mot->can_txframe.data[4] = (uint8_t)(kp_tmp & 0xFFU);
+    mot->can_txframe.data[5] = (uint8_t)(kd_tmp >> 4);
+    mot->can_txframe.data[6] = (uint8_t)(((kd_tmp & 0x0FU) << 4) | ((tor_tmp >> 8) & 0x0FU));
+    mot->can_txframe.data[7] = (uint8_t)(tor_tmp & 0xFFU);
+}
+
+//使能帧: 7个0xFF + 0xFC
+void DM4310_PitchEnable(QueueHandle_t can_tx_queue)
+{
+    if (can_tx_queue == NULL) return;
+
+    CAN_TxFrame_t frame;
+    memset(&frame, 0, sizeof(frame));
+
+    frame.id = DM4310_Pitch.CAN_id;
+    frame.is_extended = 0;              //标准帧
+    frame.dlc = 8U;
+
+    for (uint8_t i = 0; i < 7U; i++) frame.data[i] = 0xFFU;
+    frame.data[7] = 0xFCU;
+
+    (void)xQueueSend(can_tx_queue, &frame, 0U);
+}
+
+/*
+ * 释放：发送 kp=kd=0、力矩=0 的 MIT 帧，电机保持使能但不出力，
+ * 同时把目标对齐到当前位置并清掉PID，下次接管时不会有跳变。
+ */
+void DM4310_PitchRelease(void)
+{
+    motor_t *mot = &DM4310_Pitch;
+
+    if (mot->positionPID != NULL) PID_Reset(mot->positionPID);
+    if (mot->speedPID != NULL)    PID_Reset(mot->speedPID);
+    mot->targetangle = mot->realangle;
+    mot->targetrotationrate = 0.0f;
+    mot->out = 0;
+
+    uint16_t pos_tmp = float_to_uint(0.0f, PITCH_DM_P_MIN, PITCH_DM_P_MAX, 16);
+    uint16_t vel_tmp = float_to_uint(0.0f, PITCH_DM_V_MIN, PITCH_DM_V_MAX, 12);
+    uint16_t tor_tmp = float_to_uint(0.0f, PITCH_DM_T_MIN, PITCH_DM_T_MAX, 12);
+
+    mot->can_txframe.id = mot->CAN_id;
+    mot->can_txframe.is_extended = 0;
+    mot->can_txframe.dlc = 8U;
+
+    mot->can_txframe.data[0] = (uint8_t)(pos_tmp >> 8);
+    mot->can_txframe.data[1] = (uint8_t)(pos_tmp & 0xFFU);
+    mot->can_txframe.data[2] = (uint8_t)(vel_tmp >> 4);
+    mot->can_txframe.data[3] = (uint8_t)((vel_tmp & 0x0FU) << 4);   //kp=0
+    mot->can_txframe.data[4] = 0x00U;
+    mot->can_txframe.data[5] = 0x00U;                               //kd=0
+    mot->can_txframe.data[6] = (uint8_t)((tor_tmp >> 8) & 0x0FU);
+    mot->can_txframe.data[7] = (uint8_t)(tor_tmp & 0xFFU);
+}
+
+void DM4310_PitchSend(QueueHandle_t can_tx_queue)
+{
+    if (can_tx_queue == NULL) return;
+
+    (void)xQueueSend(can_tx_queue, &DM4310_Pitch.can_txframe, 0U);
+}
+
+/*
+ * 云台 pitch 轴 DM4310 安全保护：疯转(飞车) + 堵转
+ *   疯转：实际转速超过"位置环最大指令转速的 1.5 倍"（以电机最高转速为上限），
+ *         并持续 PITCH_DM_OVER_CNT 个周期。
+ *   堵转：位置误差大、转速≈0、力矩指令饱和三者同时成立，并持续 PITCH_DM_STALL_CNT 个周期。
+ *   任一故障成立即置 protect=1；故障消失并持续 PITCH_DM_RECOVER_CNT 后自动解除。
+ *   按 1ms 周期调用，计数单位即 ms。
+ */
+static uint16_t pitch_over_cnt;        //疯转持续计数
+static uint16_t pitch_stall_cnt;       //堵转持续计数
+static uint16_t pitch_recover_cnt;     //恢复持续计数
+static uint32_t pitch_last_frame;      //上一帧反馈计数，用来判断反馈是否更新
+
+void DM4310_PitchJudge(void)
+{
+    motor_t *mot = &DM4310_Pitch;
+
+    float speed;
+    float torque_cmd;
+    float angle_err;
+    float over_speed;
+    //没有新反馈(丢帧)时不判断，避免拿旧数据误判
+    if (mot->feedback.FrameCounter == pitch_last_frame) return;
+    pitch_last_frame = mot->feedback.FrameCounter;
+    speed = mot->realrotationrate;
+    if (speed < 0.0f) speed = -speed;
+    torque_cmd = mot->out;
+    if (torque_cmd < 0.0f) torque_cmd = -torque_cmd;
+    angle_err = wrap_pi(mot->targetangle - mot->realangle);
+    if (angle_err < 0.0f) angle_err = -angle_err;
+    /*
+     * 疯转阈值：位置环最多只能把目标转速给到 GIMBAL_PITCH_POS_OUT_MAX，
+     * 实际转速超过它的 1.5 倍就是失控；再用电机最高转速兜底，避免阈值超过物理极限。
+     */
+    over_speed = PITCH_DM_V_MAX;
+    if (mot->positionPID != NULL)
     {
-        DM4310_PitchRelease();
-        return;
+        over_speed = GIMBAL_PITCH_POS_OUT_MAX * PITCH_DM_OVER_RATIO;
+        if (over_speed > PITCH_DM_V_MAX) over_speed = PITCH_DM_V_MAX;
     }
-    const float min = GYMBA_PITCH_MIN_DEG * 0.01745329252f;
-    const float max = GYMBA_PITCH_MAX_DEG * 0.01745329252f;
-    const float margin = GYMBA_PITCH_TRIP_MARGIN_DEG * 0.01745329252f;
-    if (!isfinite(mot->targetangle) || !isfinite(mot->realangle) ||
-        !isfinite(mot->realrotationrate))
-        fault(PITCH_FAULT_INVALID);
-    else if (mot->realangle < min - margin || mot->realangle > max + margin)
-        fault(PITCH_FAULT_LIMIT);
+    //1. 疯转：转速达到/超过疯转阈值
+    if (speed >= over_speed)
+    {
+        if (pitch_over_cnt < PITCH_DM_OVER_CNT) pitch_over_cnt++;
+    }
     else
     {
-        if (mot->targetangle < min) mot->targetangle = min;
-        if (mot->targetangle > max) mot->targetangle = max;
-        float torque = LADRCUpdate(&g_pitch_adrc, mot->targetangle, mot->realangle,
-                                   mot->realrotationrate, 0.0f);
-        /* At a travel boundary, the observer must not compensate with outward torque. */
-        if ((mot->realangle <= min && torque < 0.0f) ||
-            (mot->realangle >= max && torque > 0.0f)) torque = 0.0f;
-        g_pitch_adrc.u = torque;
-        mot->out = torque;
-        if (sustained(fabsf(mot->realrotationrate) >= PITCH_DM_SPEED_LIMIT,
-                      &over_active, &over_tick, PITCH_DM_OVER_MS))
-            fault(PITCH_FAULT_OVERSPEED);
-        if (sustained(fabsf(mot->targetangle - mot->realangle) >= 0.30f &&
-                      fabsf(mot->realrotationrate) <= 0.10f &&
-                      fabsf(torque) >= PITCH_DM_TORQUE_LIMIT * 0.85f,
-                      &stall_active, &stall_tick, PITCH_DM_STALL_MS))
-            fault(PITCH_FAULT_STALL);
-        if (!mot->protect)
+        pitch_over_cnt = 0U;
+    }
+    //2. 堵转：位置误差大 + 转速≈0 + 力矩指令饱和
+    if ((speed <= PITCH_DM_STALL_SPEED)
+        && (angle_err >= PITCH_DM_STALL_ANGLE)
+        && (torque_cmd >= PITCH_DM_STALL_TORQUE))
+    {
+        if (pitch_stall_cnt < PITCH_DM_STALL_CNT) pitch_stall_cnt++;
+    }
+    else
+    {
+        pitch_stall_cnt = 0U;
+    }
+    if ((pitch_over_cnt >= PITCH_DM_OVER_CNT) || (pitch_stall_cnt >= PITCH_DM_STALL_CNT))
+    {
+        mot->protect = 1U;
+        pitch_recover_cnt = 0U;
+    }
+    else if (mot->protect != 0U)
+    {
+        //故障消失并持续一段时间才解除，滤掉抖动
+        if (pitch_recover_cnt < PITCH_DM_RECOVER_CNT) pitch_recover_cnt++;
+        if (pitch_recover_cnt >= PITCH_DM_RECOVER_CNT)
         {
-            pack_torque(torque * (float)mot->dir);
-            return;
+            mot->protect = 0U;
+            pitch_recover_cnt = 0U;
         }
-    }
-    DM4310_PitchRelease();
-}
-
-void DM4310_PitchEnable(QueueHandle_t queue)
-{
-    if (queue == NULL || DM4310_Pitch.protect) return;
-    CAN_TxFrame_t frame = {0};
-    frame.id = GIMBAL_PITCH_MOTOR_ID;
-    frame.dlc = 8U;
-    memset(frame.data, 0xFF, 7);
-    frame.data[7] = 0xFCU;
-    if (xQueueSend(queue, &frame, 0U) != pdPASS) ++g_pitch_dm.tx_dropped;
-}
-
-void DM4310_PitchSend(QueueHandle_t queue)
-{
-    if (DM4310_Pitch.protect)
-    {
-        memset(DM4310_Pitch.can_txframe.data, 0xFF, 7);
-        DM4310_Pitch.can_txframe.data[7] = 0xFDU;
-    }
-    if (queue == NULL || xQueueSend(queue, &DM4310_Pitch.can_txframe, 0U) != pdPASS)
-    {
-        ++g_pitch_dm.tx_dropped;
-        fault(PITCH_FAULT_TX);
-        DM4310_PitchRelease();
     }
 }

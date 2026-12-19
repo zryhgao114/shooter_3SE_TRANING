@@ -9,7 +9,15 @@
 #include "queue.h"
 #include "fdcan.h"
 
-#define CAN_COUNT         3U
+/*
+ * 当前硬件总线拓扑（两条总线）：
+ *   CAN1 (FDCAN1, index 0, RX FIFO0) : 云台 pitch DM4310 (0x01 / 0x11)
+ *                                      + 摩擦轮 DJI3508 x3 (0x200 / 0x201~0x203)
+ *   CAN2 (FDCAN2, index 1, RX FIFO1) : 云台 yaw DM6006 (0x07 / 0x017)
+ *                                      + 拨盘 DM4310 (0x108 / 0x018)
+ * FDCAN3 不再使用。
+ */
+#define CAN_COUNT         2U
 #define CAN_LENGTH        8U
 #define CAN_DLC           8U
 
@@ -19,7 +27,7 @@ typedef struct
     uint32_t              id;
     uint8_t          data[8];
     uint8_t              dlc;
-    uint8_t      is_extended;   // 0: 标准帧(DJI), 1: 扩展帧(DM/LK) //
+    uint8_t      is_extended;   // 0: 标准帧(DM/DJI), 1: 扩展帧 //
 } CAN_TxFrame_t;
 
 typedef struct 
@@ -49,6 +57,5 @@ void CAN_Tx(void);
 bool Send_Data(FDCAN_HandleTypeDef *can, uint32_t id, const uint8_t *data, uint8_t dlc, uint8_t is_extended);
 void Can1Received_infoHandle(uint32_t stdid, uint8_t adata[]);
 void Can2Received_infoHandle(uint32_t stdid, uint8_t adata[]);
-void Can3Received_infoHandle(uint32_t stdid, uint8_t adata[]);
 
 #endif

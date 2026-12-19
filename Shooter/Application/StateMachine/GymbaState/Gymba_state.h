@@ -8,8 +8,8 @@
  *
  * 模块分工：
  *   Gymba_Init()     上电初始化（清状态、发 DM/MG 使能）
- *   Gymba_Rough()    快档：把 state.gymba_*_speed 写进云台结构体 g_gymba_state
- *   Gymba_Fine()     慢档：同上，写 FINE 档速度
+ *   Gymba_Rough()    快档：把 state.gymba_*_angle_step 写进云台结构体 g_gymba_state
+ *   Gymba_Fine()     慢档：同上，写 FINE 档角度步长
  *   Gymba_Release()  释放：置 inactive，两轴零力矩
  *   Gymba_Run()      整体运行：1ms 调用一次，内部做 yaw 状态机 + pitch 限位
  *
@@ -37,8 +37,11 @@ typedef struct
     uint8_t  yaw_state;           /* yaw_state_t：0=RELEASED 1=POSITION 2=STALL */
     uint8_t  yaw_state_pad;       /* 对齐填充 */
 
-    float    yaw_rate_rad_s;      /* 当前档位写入的 yaw 目标角速度 */
-    float    pitch_rate_rad_s;    /* 当前档位写入的 pitch 目标角速度 */
+    // 原速度映射字段（保留注释，已改用角度步长映射）：
+    // float    yaw_rate_rad_s;      /* 当前档位写入的 yaw 目标角速度 */
+    // float    pitch_rate_rad_s;    /* 当前档位写入的 pitch 目标角速度 */
+    float    yaw_angle_step_rad;    /* 当前档位写入的 yaw 每 1ms 角度步长，rad */
+    float    pitch_angle_step_rad;  /* 当前档位写入的 pitch 每 1ms 角度步长，rad */
 
     uint32_t pitch_trip_count;    /* pitch 越界触发次数（上升沿计数） */
     uint32_t yaw_stall_count;     /* yaw 堵转触发次数 */

@@ -331,7 +331,7 @@
             <uGnu>1</uGnu>
             <useXO>0</useXO>
             <v6Lang>3</v6Lang>
-            <v6LangP>3</v6LangP>
+            <v6LangP>8</v6LangP>
             <vShortEn>1</vShortEn>
             <vShortWch>1</vShortWch>
             <v6Lto>0</v6Lto>
@@ -341,7 +341,7 @@
               <MiscControls></MiscControls>
               <Define>USE_HAL_DRIVER,STM32H723xx</Define>
               <Undefine></Undefine>
-              <IncludePath>../Core/Inc;../USB_DEVICE/App;../USB_DEVICE/Target;../Drivers/STM32H7xx_HAL_Driver/Inc;../Drivers/STM32H7xx_HAL_Driver/Inc/Legacy;../Middlewares/Third_Party/FreeRTOS/Source/include;../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS;../Middlewares/Third_Party/FreeRTOS/Source/portable/RVDS/ARM_CM4F;../Middlewares/ST/STM32_USB_Device_Library/Core/Inc;../Middlewares/ST/STM32_USB_Device_Library/Class/CDC/Inc;../Drivers/CMSIS/Device/ST/STM32H7xx/Include;../Drivers/CMSIS/Include;..\Application\BombSupply;..\Application\PID;..\Application\ADRC;..\Application\StateMachine;..\Application;..\Hardware\CAN;..\Hardware\CBoardIMU;..\Hardware\DJI3508;..\Hardware\DM4310;..\Hardware\DM6006;..\Hardware\MG6012-i8;..\Hardware\Remote_Control;..\Hardware\UART;..\Hardware;..\Task\CAN_Transmit;..\Task\Gymba_task;..\Task\Shoot_task;..\Task\Task_Decision;..\Task\UART_Transmit;..\Task\Remote_task;..\Application\StateMachine\GymbaState;..\Application\StateMachine\ShooterState</IncludePath>
+              <IncludePath>../Core/Inc;../USB_DEVICE/App;../USB_DEVICE/Target;../Drivers/STM32H7xx_HAL_Driver/Inc;../Drivers/STM32H7xx_HAL_Driver/Inc/Legacy;../Middlewares/Third_Party/FreeRTOS/Source/include;../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS;../Middlewares/Third_Party/FreeRTOS/Source/portable/RVDS/ARM_CM4F;../Middlewares/ST/STM32_USB_Device_Library/Core/Inc;../Middlewares/ST/STM32_USB_Device_Library/Class/CDC/Inc;../Drivers/CMSIS/Device/ST/STM32H7xx/Include;../Drivers/CMSIS/Include;..\Application\BombSupply;..\Application\PID;..\Application\StateMachine;..\Application;..\Hardware\CAN;..\Hardware\CBoardIMU;..\Hardware\DJI3508;..\Hardware\DM4310;..\Hardware\DM6006;..\Hardware\Remote_Control;..\Hardware\UART;..\Hardware;..\Task\CAN_Transmit;..\Task\Gymba_task;..\Task\Shoot_task;..\Task\Task_Decision;..\Task\UART_Transmit;..\Task\Remote_task;..\Application\StateMachine\GymbaState;..\Application\StateMachine\ShooterState;..\rm-studio-mcu-master\include;..\rm-studio-mcu-master\src;..\Task\RM_Studio_task;..\Application\RM_Studio;..\Data_Collect</IncludePath>
             </VariousControls>
           </Cads>
           <Aads>
@@ -736,11 +736,6 @@
               <FilePath>..\Application\PID\PID.c</FilePath>
             </File>
             <File>
-              <FileName>adrc.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\Application\ADRC\adrc.c</FilePath>
-            </File>
-            <File>
               <FileName>statemachine.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Application\StateMachine\statemachine.c</FilePath>
@@ -754,6 +749,11 @@
               <FileName>Shooter_state.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Application\StateMachine\ShooterState\Shooter_state.c</FilePath>
+            </File>
+            <File>
+              <FileName>RM_Studio.cpp</FileName>
+              <FileType>8</FileType>
+              <FilePath>..\Application\RM_Studio\RM_Studio.cpp</FilePath>
             </File>
           </Files>
         </Group>
@@ -781,19 +781,14 @@
               <FilePath>..\Hardware\DM4310\DM4310.c</FilePath>
             </File>
             <File>
-              <FileName>DM4310_pitch.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\Hardware\DM4310\DM4310_pitch.c</FilePath>
-            </File>
-            <File>
               <FileName>DM6006.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Hardware\DM6006\DM6006.c</FilePath>
             </File>
             <File>
-              <FileName>MG6012-i8.c</FileName>
+              <FileName>DM4310_pitch.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\Hardware\MG6012-i8\MG6012-i8.c</FilePath>
+              <FilePath>..\Hardware\DM4310\DM4310_pitch.c</FilePath>
             </File>
             <File>
               <FileName>Remote_Control.c</FileName>
@@ -849,6 +844,81 @@
               <FileName>Remote_task.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Task\Remote_task\Remote_task.c</FilePath>
+            </File>
+            <File>
+              <FileName>RM_studio_task.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Task\RM_Studio_task\RM_studio_task.c</FilePath>
+            </File>
+          </Files>
+        </Group>
+        <Group>
+          <GroupName>RM_Studio</GroupName>
+          <Files>
+            <File>
+              <FileName>rm_studio_port_skeleton.cpp</FileName>
+              <FileType>8</FileType>
+              <FilePath>..\rm-studio-mcu-master\examples\stm32_port_template\rm_studio_port_skeleton.cpp</FilePath>
+            </File>
+            <File>
+              <FileName>config_store.cpp</FileName>
+              <FileType>8</FileType>
+              <FilePath>..\rm-studio-mcu-master\src\tune\config_store.cpp</FilePath>
+            </File>
+            <File>
+              <FileName>crc.cpp</FileName>
+              <FileType>8</FileType>
+              <FilePath>..\rm-studio-mcu-master\src\tune\crc.cpp</FilePath>
+            </File>
+            <File>
+              <FileName>frame.cpp</FileName>
+              <FileType>8</FileType>
+              <FilePath>..\rm-studio-mcu-master\src\tune\frame.cpp</FilePath>
+            </File>
+            <File>
+              <FileName>registry.cpp</FileName>
+              <FileType>8</FileType>
+              <FilePath>..\rm-studio-mcu-master\src\tune\registry.cpp</FilePath>
+            </File>
+            <File>
+              <FileName>service.cpp</FileName>
+              <FileType>8</FileType>
+              <FilePath>..\rm-studio-mcu-master\src\tune\service.cpp</FilePath>
+            </File>
+            <File>
+              <FileName>monitor_frame.cpp</FileName>
+              <FileType>8</FileType>
+              <FilePath>..\rm-studio-mcu-master\src\monitor_frame.cpp</FilePath>
+            </File>
+            <File>
+              <FileName>monitor_service.cpp</FileName>
+              <FileType>8</FileType>
+              <FilePath>..\rm-studio-mcu-master\src\monitor_service.cpp</FilePath>
+            </File>
+            <File>
+              <FileName>studio_runtime.cpp</FileName>
+              <FileType>8</FileType>
+              <FilePath>..\rm-studio-mcu-master\src\studio_runtime.cpp</FilePath>
+            </File>
+            <File>
+              <FileName>trace.cpp</FileName>
+              <FileType>8</FileType>
+              <FilePath>..\rm-studio-mcu-master\src\trace.cpp</FilePath>
+            </File>
+            <File>
+              <FileName>watch.cpp</FileName>
+              <FileType>8</FileType>
+              <FilePath>..\rm-studio-mcu-master\src\watch.cpp</FilePath>
+            </File>
+          </Files>
+        </Group>
+        <Group>
+          <GroupName>Data_Collect</GroupName>
+          <Files>
+            <File>
+              <FileName>Data_Collect.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Data_Collect\Data_Collect.c</FilePath>
             </File>
           </Files>
         </Group>

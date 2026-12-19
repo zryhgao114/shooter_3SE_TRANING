@@ -5,7 +5,6 @@
 #include "PID.h"
 #include "FreeRTOS.h"
 #include "system.h"
-#include "motor_safety.h"
 
 motor_t DM4310;
 
@@ -53,11 +52,11 @@ void DM4310_MotorInit(motor_t *mot)
 
     PID_Init(mot->positionPID,
              DIAL_POS_KP, DIAL_POS_KI, DIAL_POS_KD,
-             DIAL_POS_OUT_MAX, DIAL_POS_INT_MAX);
+             DIAL_POS_OUT_MAX, DIAL_POS_INT_MAX, DIAL_POS_FILTER_PARAM);
 
     PID_Init(mot->speedPID,
              DIAL_SPEED_KP, DIAL_SPEED_KI, DIAL_SPEED_KD,
-             DIAL_SPEED_OUT_MAX, DIAL_SPEED_INT_MAX);
+             DIAL_SPEED_OUT_MAX, DIAL_SPEED_INT_MAX,  DIAL_SPEED_FILTER_PARAM);
 
     mot->targetangle = 0.0f;
     mot->targetrotationrate = 0.0f;
@@ -76,11 +75,10 @@ void DM4310_MotorInit(motor_t *mot)
 void DM4310Motor_ParaHandle(motor_t *mot, uint8_t adata[])
 {
     if (mot == NULL || adata == NULL) return;
-    if ((adata[0] & 0x0FU) != (mot->id & 0x0FU)) return;
 
     mot->feedback.FrameCounter++;
     mot->error_id = (uint8_t)(adata[0] >> 4);
-    mot->feedback.Temperature = adata[6] > adata[7] ? adata[6] : adata[7];
+    mot->feedback.Temperature = (int16_t)(int8_t)adata[7];
 
     uint16_t pos_raw = (uint16_t)(((uint16_t)adata[1] << 8) | adata[2]);
     uint16_t vel_raw = (uint16_t)(((uint16_t)adata[3] << 4) | ((uint16_t)adata[4] >> 4));
@@ -209,7 +207,6 @@ static uint16_t dm4310_over_cnt;        //疯转持续计数
 static uint16_t dm4310_stall_cnt;       //堵转持续计数
 static uint16_t dm4310_recover_cnt;     //恢复持续计数
 static uint32_t dm4310_last_frame;      //上一帧反馈计数，用来判断反馈是否更新
-static MotorSafetyTimer_t dial_over_timer, dial_stall_timer, dial_recover_timer;
 
 void DM4310_Judge(void)
 {
@@ -222,11 +219,6 @@ void DM4310_Judge(void)
     //没有新反馈(丢帧)时不判断，避免拿旧数据误判
     if (mot->feedback.FrameCounter == dm4310_last_frame) return;
     dm4310_last_frame = mot->feedback.FrameCounter;
-    if (mot->error_id > 1U || mot->feedback.Temperature >= 70)
-    {
-        mot->protect = 1U;
-        return;
-    }
     speed = mot->realrotationrate;
     if (speed < 0.0f) speed = -speed;
     torque_cmd = mot->out;
@@ -247,45 +239,36 @@ void DM4310_Judge(void)
     //1. 疯转：转速达到/超过疯转阈值
     if (speed >= over_speed)
     {
-        dm4310_over_cnt = MotorSafetyDuration(&dial_over_timer, 1U, SHOOT_FB_TIMEOUT_MS);
+        if (dm4310_over_cnt < DM4310_OVER_CNT) dm4310_over_cnt++;
     }
     else
     {
         dm4310_over_cnt = 0U;
-        (void)MotorSafetyDuration(&dial_over_timer, 0U, SHOOT_FB_TIMEOUT_MS);
     }
     //2. 堵转：位置误差大 + 转速≈0 + 力矩指令饱和
     if ((speed <= DM4310_STALL_SPEED)
         && (angle_err >= DM4310_STALL_ANGLE)
         && (torque_cmd >= DM4310_STALL_TORQUE))
     {
-        dm4310_stall_cnt = MotorSafetyDuration(&dial_stall_timer, 1U, SHOOT_FB_TIMEOUT_MS);
+        if (dm4310_stall_cnt < DM4310_STALL_CNT) dm4310_stall_cnt++;
     }
     else
     {
         dm4310_stall_cnt = 0U;
-        (void)MotorSafetyDuration(&dial_stall_timer, 0U, SHOOT_FB_TIMEOUT_MS);
     }
     if ((dm4310_over_cnt >= DM4310_OVER_CNT) || (dm4310_stall_cnt >= DM4310_STALL_CNT))
     {
         mot->protect = 1U;
         dm4310_recover_cnt = 0U;
-        (void)MotorSafetyDuration(&dial_recover_timer, 0U, SHOOT_FB_TIMEOUT_MS);
     }
-    else if (mot->protect != 0U && now.online != 0U &&
-             now.rc.s1 == RC_SW_UP && now.rc.s2 == RC_SW_UP)
+    else if (mot->protect != 0U)
     {
         //故障消失并持续一段时间才解除，滤掉抖动
-        dm4310_recover_cnt = MotorSafetyDuration(&dial_recover_timer, 1U, SHOOT_FB_TIMEOUT_MS);
+        if (dm4310_recover_cnt < DM4310_RECOVER_CNT) dm4310_recover_cnt++;
         if (dm4310_recover_cnt >= DM4310_RECOVER_CNT)
         {
             mot->protect = 0U;
             dm4310_recover_cnt = 0U;
         }
-    }
-    else
-    {
-        dm4310_recover_cnt = 0U;
-        (void)MotorSafetyDuration(&dial_recover_timer, 0U, SHOOT_FB_TIMEOUT_MS);
     }
 }

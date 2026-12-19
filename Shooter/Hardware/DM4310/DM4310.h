@@ -4,8 +4,8 @@
 /* 本头文件用到 motor_t / motor_control_mode / QueueHandle_t，必须自包含 */
 #include "motor_init.h"
 
-//dial
-#define DIAL_CAN_INDEX          SYSTEM_CAN3_INDEX
+//dial（与云台 yaw DM6006 共 CAN2）
+#define DIAL_CAN_INDEX          SYSTEM_CAN2_INDEX
 #define DIAL_MOTOR_TYPE         MOTOR_DM4310
 #define DIAL_MOTOR_ID           (0x08U + 0x100U)
 #define DIAL_FEEDBACK_ID        0x018U
@@ -36,6 +36,7 @@
 #define DIAL_POS_KD                 0.0f
 #define DIAL_POS_OUT_MAX            20.0f
 #define DIAL_POS_INT_MAX            5.0f
+#define DIAL_POS_FILTER_PARAM       0.3f
 
 //速度环输出的是力矩(N·m)
 #define DIAL_SPEED_KP               2.0f
@@ -43,6 +44,8 @@
 #define DIAL_SPEED_KD               0.0f
 #define DIAL_SPEED_OUT_MAX          10.0f
 #define DIAL_SPEED_INT_MAX          50.0f
+#define DIAL_SPEED_FILTER_PARAM     0.3f
+#
 
 //安全参数——>防堵转和疯转
 #define DM4310_OVER_RATIO       1.5f                            //正常指令上限的倍数

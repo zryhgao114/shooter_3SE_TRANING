@@ -1,67 +1,74 @@
-#ifndef DM4310_PITCH_H
-#define DM4310_PITCH_H
+#ifndef _DM4310_PITCH_H_
+#define _DM4310_PITCH_H_
 
+/* 本头文件用到 motor_t / motor_control_mode / QueueHandle_t，必须自包含 */
 #include "motor_init.h"
-#include "adrc.h"
 
-#define GIMBAL_PITCH_CAN_INDEX       SYSTEM_CAN1_INDEX
-#define GIMBAL_PITCH_MOTOR_ID        0x01U
-#define GIMBAL_PITCH_FEEDBACK_ID     0x11U
-#define GIMBAL_PITCH_MOTOR_MASK      0x7FFU
-#define GIMBAL_PITCH_DIRECTION       1
-#define GIMBAL_PITCH_GEAR_RATIO      1.0f
+/*
+ * 云台 pitch：DM4310（MIT 协议），新接线挂在 FDCAN1，与三个摩擦轮共总线。
+ * 控制结构沿用 main 12.16 的云台 pitch：位置环 PID -> 速度环 PID -> 力矩，
+ * 不再使用 LADRC；两环 PID 参数全部在本头文件配置。
+ */
+#define GIMBAL_PITCH_CAN_INDEX        SYSTEM_CAN1_INDEX
+#define GIMBAL_PITCH_MOTOR_TYPE       MOTOR_DM4310
+#define GIMBAL_PITCH_MOTOR_ID         0x01U
+#define GIMBAL_PITCH_FEEDBACK_ID      0x11U
+#define GIMBAL_PITCH_MOTOR_MASK       0x7FFU
+#define GIMBAL_PITCH_DIRECTION        1
+#define GIMBAL_PITCH_CONTROL_MODE     MODE_MIT
 
-/* Must match the motor's PMAX/VMAX/TMAX, not the mechanical travel. */
-#define PITCH_DM_P_MAX               12.5f
-#define PITCH_DM_V_MAX               30.0f
-#define PITCH_DM_T_MAX               10.0f
-#define PITCH_DM_TORQUE_LIMIT        1.0f
-#define PITCH_DM_SPEED_LIMIT         3.0f
-#define PITCH_DM_TEMP_LIMIT          70
-#define PITCH_DM_STALL_MS            600U
-#define PITCH_DM_OVER_MS             50U
-#define PITCH_DM_ADRC_R              12.0f
-#define PITCH_DM_ADRC_WC             5.0f
-#define PITCH_DM_ADRC_WO             15.0f
-/* Initial estimate only; identify the loaded assembly before tuning bandwidth. */
-#define PITCH_DM_ADRC_B              20.0f
-#define PITCH_DM_ADRC_Z3_LIMIT       20.0f
+//PI参数
+#define PITCH_DM_PI                   3.1415926535f
+#define PITCH_DM_TWO_PI               (2.0f * PITCH_DM_PI)
 
-typedef struct
-{
-    uint8_t calibrated;
-    uint8_t feedback_lost;
-    uint8_t motor_state;
-    uint8_t fault;
-    volatile uint8_t zero_request;
-    volatile uint8_t reset_request;
-    uint32_t tx_dropped;
-    float raw_position;
-    float zero_position;
-} PitchDMStatus_t;
+//DM4310 MIT 协议量程（必须与电机上位机 PMAX/VMAX/TMAX 一致）: ±12.5rad / ±30rad/s / ±10N·m
+#define PITCH_DM_P_MIN                (-12.5f)
+#define PITCH_DM_P_MAX                (12.5f)
+#define PITCH_DM_V_MIN                (-30.0f)
+#define PITCH_DM_V_MAX                (30.0f)
+#define PITCH_DM_T_MIN                (-10.0f)
+#define PITCH_DM_T_MAX                (10.0f)
+#define PITCH_DM_KP_MIN               (0.0f)
+#define PITCH_DM_KP_MAX               (500.0f)
+#define PITCH_DM_KD_MIN               (0.0f)
+#define PITCH_DM_KD_MAX               (5.0f)
 
-enum
-{
-    PITCH_FAULT_NONE = 0,
-    PITCH_FAULT_MOTOR,
-    PITCH_FAULT_TIMEOUT,
-    PITCH_FAULT_LIMIT,
-    PITCH_FAULT_OVERSPEED,
-    PITCH_FAULT_STALL,
-    PITCH_FAULT_INVALID,
-    PITCH_FAULT_TX
-};
+/*
+ * 位置环输出的是目标转速(rad/s)；速度环输出的是力矩(N*m)。
+ * 首次上台架的保守初值，实机整定后按实测修改。
+ * 力矩限幅 GIMBAL_PITCH_SPEED_OUT_MAX 同时是本路输出硬限幅。
+ */
+#define GIMBAL_PITCH_POS_KP           6.0f
+#define GIMBAL_PITCH_POS_KI           0.0f
+#define GIMBAL_PITCH_POS_KD           0.0f
+#define GIMBAL_PITCH_POS_OUT_MAX      3.0f
+#define GIMBAL_PITCH_POS_INT_MAX      5.0f
+#define GIMBAL_PITCH_POS_FILTER_PARAM 0.3f
+
+#define GIMBAL_PITCH_SPEED_KP         1.0f
+#define GIMBAL_PITCH_SPEED_KI         0.1f
+#define GIMBAL_PITCH_SPEED_KD         0.0f
+#define GIMBAL_PITCH_SPEED_OUT_MAX    1.0f      /* N*m，速度环输出/力矩硬限幅 */
+#define GIMBAL_PITCH_SPEED_INT_MAX    50.0f
+#define GIMBAL_PITCH_SPEED_FILTER_PARAM 0.3f
+
+//安全参数——>防堵转和疯转
+#define PITCH_DM_OVER_RATIO       1.5f           /* 正常位置环最大指令转速的倍数 */
+#define PITCH_DM_OVER_CNT         50U            /* 持续 50ms 判定疯转 */
+#define PITCH_DM_STALL_SPEED      0.30f          /* rad/s，低于此值视为不转 */
+#define PITCH_DM_STALL_TORQUE     (GIMBAL_PITCH_SPEED_OUT_MAX * 100.0f * 0.85f) /* 力矩指令饱和阈值 */
+#define PITCH_DM_STALL_ANGLE      0.30f          /* rad，位置误差阈值(约17°) */
+#define PITCH_DM_STALL_CNT        600U           /* 持续 600ms 判定堵转 */
+#define PITCH_DM_RECOVER_CNT      300U           /* 故障消失 300ms 后解除 */
 
 extern motor_t DM4310_Pitch;
-extern ADRC g_pitch_adrc;
-extern PitchDMStatus_t g_pitch_dm;
 
 void DM4310_PitchInit(void);
-void DM4310_PitchReceive(const uint8_t data[8]);
-void DM4310_PitchUpdate(void);
+void DM4310_PitchParaHandle(motor_t *mot, uint8_t adata[]);
 void DM4310_PitchControl(void);
+void DM4310_PitchEnable(QueueHandle_t can_tx_queue);
+void DM4310_PitchSend(QueueHandle_t can_tx_queue);
 void DM4310_PitchRelease(void);
-void DM4310_PitchEnable(QueueHandle_t queue);
-void DM4310_PitchSend(QueueHandle_t queue);
+void DM4310_PitchJudge(void);
 
 #endif

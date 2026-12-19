@@ -5,7 +5,6 @@
 #include "PID.h"
 #include "FreeRTOS.h"
 #include "system.h"
-#include "motor_safety.h"
 
 //实例化3个摩擦轮电机
 motor_t DJI3508[3];
@@ -23,14 +22,14 @@ void DJIMotorInit(void)
         DJI3508[i].type = MOTOR_3508;
         DJI3508[i].id = (uint32_t)(i + 1);              //电机ID: 1/2/3
         DJI3508[i].CAN_id = SHOOTER_FRIC_TX_ID;         //3个电机共用0x200
-        DJI3508[i].dir = SHOOTER_FRIC_DIRECTION;                       //⚠️ 上机确认转向
+        DJI3508[i].dir = SHOOTER_FRIC_DIRECTION;        //⚠️ 上机确认转向
         DJI3508[i].Reductionratio = DJI3508_REDUCTIONRATIO;
 
         //绑定并初始化速度环PID
         DJI3508[i].speedPID = &pid_3508_speed[i];
         PID_Init(DJI3508[i].speedPID,
                  SHOOTER_FRIC_SPEED_KP, SHOOTER_FRIC_SPEED_KI, SHOOTER_FRIC_SPEED_KD,
-                 SHOOTER_FRIC_SPEED_OUT_MAX, SHOOTER_FRIC_SPEED_INT_MAX);
+                 SHOOTER_FRIC_SPEED_OUT_MAX, SHOOTER_FRIC_SPEED_INT_MAX, SHOOTER_FILTER_PARAM);
 
         DJI3508[i].positionPID = NULL;                  //摩擦轮不需要位置环
 
@@ -141,7 +140,6 @@ void DJI3508Release(void)
 static uint16_t dji3508_stall_cnt[3];       //堵转持续计数
 static uint16_t dji3508_recover_cnt[3];     //恢复持续计数
 static uint32_t dji3508_last_frame[3];      //上一帧反馈计数，用来判断反馈是否更新
-static MotorSafetyTimer_t fric_stall_timer[3], fric_recover_timer[3];
 
 void DJI3508_Judge(void)
 {
@@ -162,28 +160,20 @@ void DJI3508_Judge(void)
         if ((current_cmd >= DJI3508_STALL_CURRENT) && (speed <= DJI3508_STALL_SPEED))
         {
             dji3508_recover_cnt[i] = 0U;
-            (void)MotorSafetyDuration(&fric_recover_timer[i], 0U, SHOOT_FB_TIMEOUT_MS);
-            dji3508_stall_cnt[i] = MotorSafetyDuration(&fric_stall_timer[i], 1U, SHOOT_FB_TIMEOUT_MS);
+            if (dji3508_stall_cnt[i] < DJI3508_STALL_CNT) dji3508_stall_cnt[i]++;
             if (dji3508_stall_cnt[i] >= DJI3508_STALL_CNT) mot->protect = 1U;
         }
         else
         {
             dji3508_stall_cnt[i] = 0U;
-            (void)MotorSafetyDuration(&fric_stall_timer[i], 0U, SHOOT_FB_TIMEOUT_MS);
-            if (mot->protect != 0U && now.online != 0U &&
-                now.rc.s1 == RC_SW_UP && now.rc.s2 == RC_SW_UP)
+            if (mot->protect != 0U)
             {
-                dji3508_recover_cnt[i] = MotorSafetyDuration(&fric_recover_timer[i], 1U, SHOOT_FB_TIMEOUT_MS);
+                if (dji3508_recover_cnt[i] < DJI3508_RECOVER_CNT) dji3508_recover_cnt[i]++;
                 if (dji3508_recover_cnt[i] >= DJI3508_RECOVER_CNT)
                 {
                     mot->protect = 0U;
                     dji3508_recover_cnt[i] = 0U;
                 }
-            }
-            else
-            {
-                dji3508_recover_cnt[i] = 0U;
-                (void)MotorSafetyDuration(&fric_recover_timer[i], 0U, SHOOT_FB_TIMEOUT_MS);
             }
         }
     }

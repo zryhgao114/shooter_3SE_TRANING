@@ -4,8 +4,8 @@
 /* 本头文件用到 motor_t / motor_control_mode / QueueHandle_t，必须自包含 */
 #include "motor_init.h"
 
-//gimbal yaw
-#define GIMBAL_YAW_CAN_INDEX          SYSTEM_CAN3_INDEX
+//gimbal yaw（与拨盘 DM4310 共 CAN2）
+#define GIMBAL_YAW_CAN_INDEX          SYSTEM_CAN2_INDEX
 #define GIMBAL_YAW_MOTOR_TYPE         MOTOR_DM6006
 #define GIMBAL_YAW_MOTOR_ID           0x07U
 #define GIMBAL_YAW_FEEDBACK_ID        0x017U
@@ -36,6 +36,7 @@
 #define GIMBAL_YAW_POS_KD             5.0f
 #define GIMBAL_YAW_POS_OUT_MAX        10.0f
 #define GIMBAL_YAW_POS_INT_MAX        5.0f
+#define GIMBAL_YAW_POS_FILTER_PARAM   0.3f
 
 //速度环输出的是力矩(N·m)
 #define GIMBAL_YAW_SPEED_KP           1.0f
@@ -43,6 +44,7 @@
 #define GIMBAL_YAW_SPEED_KD           0.0f
 #define GIMBAL_YAW_SPEED_OUT_MAX      20.0f
 #define GIMBAL_YAW_SPEED_INT_MAX      200.0f
+#define GIMBAL_YAW_SPEED_FILTER_PARAM 0.3f
 
 //安全参数——>防堵转和疯转
 #define DM6006_OVER_RATIO       1.5f                            //正常指令上限的倍数
