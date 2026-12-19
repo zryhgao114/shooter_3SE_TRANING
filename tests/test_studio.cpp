@@ -21,6 +21,9 @@ extern "C" {
 #include "RM_Studio.h"
 #include "main.h"
 RC_Ctrl_t rc_ctrl;
+volatile float g_data_collect_input;
+volatile uint32_t g_data_collect_elapsed_ms;
+volatile uint32_t g_data_collect_tx_errors;
 CAN_Instance_t CAN_Instance[CAN_COUNT];
 UART_HandleTypeDef huart1;
 DWT_Type test_dwt;
@@ -243,12 +246,20 @@ int main()
 
     /* catalog exposes registered params/watches (pitch DM4310 blocks included) */
     const auto ids = catalog();
-    assert(ids.size() >= 30);
+    assert(ids.size() == (COLLECET_FLAG == 0 ? 42U : 3U));
     std::printf("studio catalog: %zu entries\n", ids.size());
 
     /* watch subscription: pitch angle reflects DM4310_Pitch.realangle */
-    DM4310_Pitch.realangle = 1.25f;
-    const uint32_t pitch_id = rm_studio::StableWatchId("Gimbal", "Pitch.Angle");
+    float *watched;
+    uint32_t pitch_id;
+#if COLLECET_FLAG == 0
+    watched = &DM4310_Pitch.realangle;
+    pitch_id = rm_studio::StableWatchId("Gimbal", "Pitch.Angle");
+#else
+    watched = const_cast<float *>(&g_data_collect_input);
+    pitch_id = rm_studio::StableWatchId("DataCollect", "Input");
+#endif
+    *watched = 1.25f;
     auto sub_payload = id_payload(pitch_id);
     sub_payload.push_back(20);   /* max rate Hz */
     sub_payload.push_back(0);    /* flags */
@@ -257,18 +268,18 @@ int main()
     const unsigned slot = sub[1];
     for (unsigned i = 0; i < 150; ++i)
     {
-        if (i == 60) DM4310_Pitch.realangle = 2.5f;
+        if (i == 60) *watched = 2.5f;
         advance();
     }
     assert(sampled_floats.count(slot) != 0);
     assert(sampled_floats[slot] == 2.5f);
-    DM4310_Pitch.realangle = 0.0f;
+    *watched = 0.0f;
 
     /* disconnect monitor subscriptions cleanly */
     const auto clear = exchange(true, uint8_t(rm_studio::MonitorCommand::ClearSubscriptions));
     assert(!clear.empty() && clear[0] == 0);
 
-    std::printf("PASS: RM Studio board adapter registers pitch DM4310 blocks, "
-                "tune/monitor handshake, %zu catalog entries, watch sampling\n", ids.size());
+    std::printf("PASS: RM Studio mode %d, tune/monitor handshake, "
+                "%zu catalog entries, watch sampling\n", COLLECET_FLAG, ids.size());
     return 0;
 }

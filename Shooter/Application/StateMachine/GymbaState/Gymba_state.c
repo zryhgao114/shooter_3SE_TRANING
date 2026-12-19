@@ -88,8 +88,8 @@ void Gymba_Rough(void)
     g_gymba_state.yaw_angle_step_rad    = yaw;
     g_gymba_state.pitch_angle_step_rad  = pitch;
 
-    DM6006.speedPID->forfeed = ROUGH_GYMBA_YAW_FOR_SPEED;
-    DM4310_Pitch.speedPID->forfeed = ROUGH_GYMBA_PITCH_FOR_SPEED;
+    DM6006.speedPID->forfeed = state.rough_yaw_feedforward;
+    DM4310_Pitch.speedPID->forfeed = state.rough_pitch_feedforward;
 
     if (!g_gymba_state.active)
     {
@@ -115,8 +115,8 @@ void Gymba_Fine(void)
     g_gymba_state.yaw_angle_step_rad    = yaw;
     g_gymba_state.pitch_angle_step_rad  = pitch;
 
-    DM6006.speedPID->forfeed = FINE_GYMBA_YAW_FOR_SPEED;
-    DM4310_Pitch.speedPID->forfeed = FINE_GYMBA_PITCH_FOR_SPEED;
+    DM6006.speedPID->forfeed = state.fine_yaw_feedforward;
+    DM4310_Pitch.speedPID->forfeed = state.fine_pitch_feedforward;
 
     if (!g_gymba_state.active)
     {
@@ -354,6 +354,12 @@ void Gymba_Run(void)
 
             if (t > GYMBA_PITCH_LIMIT_MAX_RAD) t = GYMBA_PITCH_LIMIT_MAX_RAD;
             if (t < GYMBA_PITCH_LIMIT_MIN_RAD) t = GYMBA_PITCH_LIMIT_MIN_RAD;
+
+            if ((f > 0.0f && t >= GYMBA_PITCH_LIMIT_MAX_RAD) ||
+                (f < 0.0f && t <= GYMBA_PITCH_LIMIT_MIN_RAD))
+            {
+                f = 0.0f;
+            }
 
             DM4310_Pitch.targetangle = t;
             DM4310_Pitch.speedPID->forfeed_param = f;

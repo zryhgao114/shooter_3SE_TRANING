@@ -53,10 +53,14 @@ void TaskInit(void const *argument)
     MX_USB_DEVICE_Init();
     CANInit();
     RM_StudioBoardInit();
-    DataCollect_Init();
+    if (!DataCollect_Init())
+    {
+        vTaskDelete(NULL);
+        return;
+    }
 
     (void)xTaskCreate(RM_StudioTask,       "RM_StudioTask_",        RM_STUDIOTASK_SIZE,         NULL, RM_STUDIOTASK_PRIORITY,       &RM_StudioTaskHandle);
-    (void)xTaskCreate(DataCollectBenchTask,"DataCollectBenchTask_", DATACOLLECTBENCH_TASK_SIZE, NULL, DATACOLLECTBENCH_TASK_PRIORITY, &DataCollectHandle);
+    (void)xTaskCreate(DataCollectBenchTask,"DataCollectBenchTask_", DATACOLLECTBENCH_TASK_SIZE, NULL, DATACOLLECTBENCH_TASK_PRIORITY, NULL);
     #endif
 
     vTaskDelete(NULL);

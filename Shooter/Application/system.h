@@ -172,6 +172,8 @@ extern TaskHandle_t   RemoteTaskHandle;
 #define SHOOT_FB_TIMEOUT_MS         20U
 #define SHOOT_DM_ENABLE_PERIOD_MS   500U
 
+#ifndef COLLECET_FLAG
 #define COLLECET_FLAG               0           //用于启动数据收集
+#endif
 
 #endif

@@ -20,7 +20,11 @@ typedef struct { FDCAN_HandleTypeDef *h; FDCAN_FilterTypeDef f; } FilterRec;
 static FilterRec filters[16];
 static int filter_n;
 
-typedef struct { FDCAN_HandleTypeDef *h; uint32_t fifo; uint32_t id; uint8_t data[8]; } RxItem;
+typedef struct {
+    FDCAN_HandleTypeDef *h;
+    uint32_t fifo, id, length, type;
+    uint8_t data[8];
+} RxItem;
 static RxItem rxq[32];
 static int rxq_n;
 
@@ -88,7 +92,9 @@ HAL_StatusTypeDef HAL_FDCAN_GetRxMessage(FDCAN_HandleTypeDef *h, uint32_t fifo, 
         {
             hdr->Identifier = rxq[i].id;
             hdr->IdType = FDCAN_STANDARD_ID;
-            memcpy(data, rxq[i].data, 8);
+            hdr->RxFrameType = rxq[i].type;
+            hdr->DataLength = rxq[i].length;
+            memcpy(data, rxq[i].data, rxq[i].length);
             for (int j = i + 1; j < rxq_n; ++j) rxq[j - 1] = rxq[j];
             --rxq_n;
             return HAL_OK;
@@ -136,6 +142,8 @@ static void push_rx(FDCAN_HandleTypeDef *h, uint32_t fifo, uint32_t id, const ui
     rxq[rxq_n].h = h;
     rxq[rxq_n].fifo = fifo;
     rxq[rxq_n].id = id;
+    rxq[rxq_n].length = FDCAN_DLC_BYTES_8;
+    rxq[rxq_n].type = FDCAN_DATA_FRAME;
     memcpy(rxq[rxq_n].data, data, 8);
     ++rxq_n;
 }
@@ -287,6 +295,35 @@ int main(void)
         assert(DM4310_Pitch.feedback.FrameCounter == fc);
     }
 
-    printf("PASS: CAN1 pitch+friction / CAN2 yaw+dial filters, callbacks, and dispatch\n");
+    const uint32_t pitch_count = DM4310_Pitch.feedback.FrameCounter;
+    const uint32_t dial_count = DM4310.feedback.FrameCounter;
+    for (uint32_t length = 0U; length < 8U; ++length)
+    {
+        dm_fb(0x01U, 0.2f, 0.0f, frame);
+        push_rx(&hfdcan1, FDCAN_RX_FIFO0, GIMBAL_PITCH_FEEDBACK_ID, frame);
+        rxq[rxq_n - 1].length = length;
+        dm_fb(0x08U, 0.2f, 0.0f, frame);
+        push_rx(&hfdcan2, FDCAN_RX_FIFO1, DIAL_FEEDBACK_ID, frame);
+        rxq[rxq_n - 1].length = length;
+    }
+    push_rx(&hfdcan1, FDCAN_RX_FIFO0, GIMBAL_PITCH_FEEDBACK_ID, frame);
+    rxq[rxq_n - 1].type = FDCAN_REMOTE_FRAME;
+    push_rx(&hfdcan2, FDCAN_RX_FIFO1, DIAL_FEEDBACK_ID, frame);
+    rxq[rxq_n - 1].type = FDCAN_REMOTE_FRAME;
+    HAL_FDCAN_RxFifo0Callback(&hfdcan1, FDCAN_IT_RX_FIFO0_NEW_MESSAGE);
+    HAL_FDCAN_RxFifo1Callback(&hfdcan2, FDCAN_IT_RX_FIFO1_NEW_MESSAGE);
+    assert(DM4310_Pitch.feedback.FrameCounter == pitch_count);
+    assert(DM4310.feedback.FrameCounter == dial_count);
+
+    dm_fb(0x01U, 0.2f, 0.0f, frame);
+    push_rx(&hfdcan1, FDCAN_RX_FIFO0, GIMBAL_PITCH_FEEDBACK_ID, frame);
+    dm_fb(0x08U, 0.2f, 0.0f, frame);
+    push_rx(&hfdcan2, FDCAN_RX_FIFO1, DIAL_FEEDBACK_ID, frame);
+    HAL_FDCAN_RxFifo0Callback(&hfdcan1, FDCAN_IT_RX_FIFO0_NEW_MESSAGE);
+    HAL_FDCAN_RxFifo1Callback(&hfdcan2, FDCAN_IT_RX_FIFO1_NEW_MESSAGE);
+    assert(DM4310_Pitch.feedback.FrameCounter == pitch_count + 1U);
+    assert(DM4310.feedback.FrameCounter == dial_count + 1U);
+
+    printf("PASS: CAN topology/dispatch and rejection of short/remote feedback\n");
     return 0;
 }

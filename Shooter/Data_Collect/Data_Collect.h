@@ -119,8 +119,7 @@ DataCollect_State_t DataCollect_GetState(void);
 /* 任务入口。通常由 DataCollect_Init 创建，不需要手动再创建。 */
 void DataCollect_Task(void *argument);
 
-//实际调用使用这个
-static void DataCollectBenchTask(void *argument);
+void DataCollectBenchTask(void *argument);
 /* 可选：把这些全局变量加入 RM Studio Watch，便于在 PC 端同步记录实际输入。
  * g_data_collect_input 的单位随当前 target motor 变化（见 Config 注释）。 */
 extern volatile float g_data_collect_input;

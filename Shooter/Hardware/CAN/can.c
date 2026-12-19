@@ -239,7 +239,9 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
     
   while (HAL_FDCAN_GetRxMessage(hfdcan, FDCAN_RX_FIFO0, &RxHeader, aData) == HAL_OK)
   {
-    if (RxHeader.IdType == FDCAN_STANDARD_ID)
+    if (RxHeader.IdType == FDCAN_STANDARD_ID &&
+        RxHeader.RxFrameType == FDCAN_DATA_FRAME &&
+        RxHeader.DataLength == FDCAN_DLC_BYTES_8)
     {
         Can1Received_infoHandle(RxHeader.Identifier, aData);
     }
@@ -257,7 +259,9 @@ void HAL_FDCAN_RxFifo1Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo1ITs)
 
     while (HAL_FDCAN_GetRxMessage(hfdcan, FDCAN_RX_FIFO1, &RxHeader, aData) == HAL_OK)
     {
-        if (RxHeader.IdType == FDCAN_STANDARD_ID)
+        if (RxHeader.IdType == FDCAN_STANDARD_ID &&
+            RxHeader.RxFrameType == FDCAN_DATA_FRAME &&
+            RxHeader.DataLength == FDCAN_DLC_BYTES_8)
         {
             Can2Received_infoHandle(RxHeader.Identifier, aData);
         }

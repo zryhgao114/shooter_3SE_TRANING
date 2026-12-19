@@ -20,6 +20,7 @@ typedef uint32_t TickType_t;
 typedef int BaseType_t;
 typedef unsigned int UBaseType_t;
 typedef void *TaskHandle_t;
+typedef void (*TaskFunction_t)(void *);
 typedef void *QueueHandle_t;
 typedef void *QueueSetHandle_t;
 typedef void *QueueSetMemberHandle_t;
@@ -39,6 +40,14 @@ typedef void *QueueSetMemberHandle_t;
 TickType_t xTaskGetTickCount(void);
 TickType_t xTaskGetTickCountFromISR(void);
 void vTaskDelay(TickType_t ticks);
+void vTaskDelete(TaskHandle_t task);
+void vTaskSuspend(TaskHandle_t task);
+void vTaskResume(TaskHandle_t task);
+void vTaskDelayUntil(TickType_t *last, TickType_t period);
+BaseType_t xTaskCreate(TaskFunction_t entry, const char *name, uint16_t stack,
+                      void *arg, UBaseType_t priority, TaskHandle_t *handle);
+BaseType_t xTaskNotifyGive(TaskHandle_t task);
+uint32_t ulTaskNotifyTake(BaseType_t clear, TickType_t wait);
 """,
     "queue.h": """
 #include "FreeRTOS.h"
@@ -94,6 +103,8 @@ typedef struct {
 typedef struct {
     uint32_t Identifier;
     uint32_t IdType;
+    uint32_t RxFrameType;
+    uint32_t DataLength;
 } FDCAN_RxHeaderTypeDef;
 typedef struct {
     uint32_t Identifier;
@@ -122,6 +133,8 @@ extern FDCAN_HandleTypeDef hfdcan1, hfdcan2;
 #define FDCAN_REJECT 0U
 #define FDCAN_REJECT_REMOTE 0U
 #define FDCAN_DATA_FRAME 0U
+#define FDCAN_REMOTE_FRAME 1U
+#define FDCAN_DLC_BYTES_8 8U
 #define FDCAN_ESI_ACTIVE 0U
 #define FDCAN_BRS_OFF 0U
 #define FDCAN_CLASSIC_CAN 0U

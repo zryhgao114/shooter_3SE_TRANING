@@ -754,8 +754,118 @@ static void test_judges(void)
     assert(state.rc_state == FINE && state.shoot_state == PUSH);
 }
 
+static void test_feedforward_settings_and_limits(void)
+{
+    reset_all();
+    state.rough_yaw_feedforward = 0.3f;
+    state.rough_pitch_feedforward = 0.1f;
+    Gymba_Rough();
+    near(DM6006.speedPID->forfeed, 0.3f, 0.0f);
+    near(DM4310_Pitch.speedPID->forfeed, 0.1f, 0.0f);
+    state.fine_yaw_feedforward = 0.15f;
+    state.fine_pitch_feedforward = 0.05f;
+    Gymba_Fine();
+    near(DM6006.speedPID->forfeed, 0.15f, 0.0f);
+    near(DM4310_Pitch.speedPID->forfeed, 0.05f, 0.0f);
+
+    const float upper = GYMBA_PITCH_MAX_DEG * 0.0174533f;
+    const float lower = GYMBA_PITCH_MIN_DEG * 0.0174533f;
+    rc_drive(RC_SW_UP, RC_SW_DOWN);
+    pitch_frame(upper, 0.0f);
+    StateUpdate();
+    Gymba_Release();
+    Gymba_Fine();
+    DM4310_Pitch.targetangle = upper;
+    rc_ctrl.rc.ch1 = 660;
+    Gymba_Run();
+    near(DM4310_Pitch.speedPID->forfeed_param, 0.0f, 0.0f);
+    rc_ctrl.rc.ch1 = -660;
+    ++tick;
+    pitch_frame(upper, 0.0f);
+    Gymba_Run();
+    near(DM4310_Pitch.speedPID->forfeed_param, -1.0f, 0.0f);
+
+    pitch_frame(lower, 0.0f);
+    DM4310_Pitch.targetangle = lower;
+    Gymba_Run();
+    near(DM4310_Pitch.speedPID->forfeed_param, 0.0f, 0.0f);
+    rc_ctrl.rc.ch1 = 660;
+    ++tick;
+    pitch_frame(lower, 0.0f);
+    Gymba_Run();
+    near(DM4310_Pitch.speedPID->forfeed_param, 1.0f, 0.0f);
+}
+
+static void test_reverse_wheel_interlock(void)
+{
+    for (int wheel = 0; wheel < 3; ++wheel)
+    {
+        reset_all();
+        state.shoot_speed = PUSH_SHOOT_SPEED;
+        Shoot_Push();
+        int16_t rpm[3] = {5000, 5000, 5000};
+        rpm[wheel] = -5000;
+        shooter_loop(rpm[0], rpm[1], rpm[2], 0.0f);
+        assert(g_shooter_state.firing == 0U);
+        assert(g_shooter_state.blocked == 1U);
+        assert(g_shooter_state.stir_steps == 0U);
+        assert(g_shooter_state.dir_fault_mask == 0U);
+    }
+}
+
+static void test_no_yaw_feedback(void)
+{
+    reset_all();
+    rc_drive(RC_SW_DOWN, RC_SW_DOWN);
+    rc_ctrl.rc.ch1 = 100;
+    for (int i = 0; i < 30; ++i)
+    {
+        ++tick;
+        pitch_frame(0.0f, 0.0f);
+        wheel_frame(0, 5000);
+        wheel_frame(1, 5000);
+        wheel_frame(2, 5000);
+        dial_frame(0.0f, 0.0f);
+        DM6006_Judge();
+        StateUpdate();
+        assert(state.rc_state == FINE && state.shoot_state == PUSH);
+        Gymba_Fine();
+        Shoot_Push();
+        Gymba_Run();
+        Shoot_Run();
+    }
+    assert(DM6006.feedback.FrameCounter == 0U && DM6006.protect == 0U);
+    assert(g_gymba_state.yaw_fb_lost == 1U && DM6006.out == 0);
+    assert(g_gymba_state.pitch_fb_lost == 0U && DM4310_Pitch.out != 0);
+    assert(g_shooter_state.active == 1U && g_shooter_state.stir_steps == 1U);
+
+    yaw_frame(0.0f, 0.0f);
+    Gymba_Run();
+    assert(g_gymba_state.yaw_fb_lost == 0U);
+    for (int i = 0; i < 30; ++i)
+    {
+        ++tick;
+        pitch_frame(0.0f, 0.0f);
+        wheel_frame(0, 5000);
+        wheel_frame(1, 5000);
+        wheel_frame(2, 5000);
+        dial_frame(0.0f, 0.0f);
+        DM6006_Judge();
+        StateUpdate();
+        assert(state.rc_state == FINE && state.shoot_state == PUSH);
+        Gymba_Fine();
+        Shoot_Push();
+        Gymba_Run();
+        Shoot_Run();
+    }
+    assert(g_gymba_state.yaw_fb_lost == 1U && DM6006.out == 0);
+    assert(g_gymba_state.pitch_fb_lost == 0U && g_shooter_state.active == 1U);
+}
+
 int main(void)
 {
+    test_feedforward_settings_and_limits(); fprintf(stderr, "ok: feedforward settings/limits\n");
+    test_reverse_wheel_interlock(); fprintf(stderr, "ok: reverse wheel interlock\n");
     test_enable_frame_topology();   fprintf(stderr, "ok: enable frames topology\n");
     test_pitch_decode_and_direction(); fprintf(stderr, "ok: pitch protocol position/direction\n");
     test_pitch_control_frame();     fprintf(stderr, "ok: pitch control MIT frame\n");
@@ -764,6 +874,7 @@ int main(void)
     test_yaw_stall();               fprintf(stderr, "ok: yaw stall latch\n");
     test_shooter();                 fprintf(stderr, "ok: shooter ramp/fire/dir-fault\n");
     test_judges();                  fprintf(stderr, "ok: judges/auto-recover\n");
+    test_no_yaw_feedback();         fprintf(stderr, "ok: no yaw feedback isolation\n");
     puts("PASS: CAN1/CAN2 topology, DM4310 pitch PID/MIT, limits/trip, yaw stall latch, "
          "shooter ramp/interlocks/steps, judges and auto-recover, Protect_Judge");
     return 0;

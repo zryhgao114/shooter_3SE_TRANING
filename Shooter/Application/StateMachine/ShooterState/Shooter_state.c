@@ -69,7 +69,8 @@ static bool FricReady(float target, bool fric_fb)
 
     for (int i = 0; i < 3; i++)
     {
-        if (fabsf(DJI3508[i].realrotationrate) < SHOOT_FRIC_READY_RATIO * target)
+        if (DJI3508[i].realrotationrate < SHOOT_FRIC_READY_RATIO * target ||
+            DJI3508[i].protect != 0U)
         {
             return false;
         }

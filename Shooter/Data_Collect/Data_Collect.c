@@ -72,7 +72,6 @@ volatile uint32_t g_data_collect_tx_errors = 0U;
 
 /* ---------------- 内部状态 ---------------- */
 static TaskHandle_t s_task_handle = NULL;
-static TaskHandle_t DataCollectHandle = NULL;
 static DataCollect_Config_t s_config;
 static volatile DataCollect_State_t s_state = DATA_COLLECT_STATE_IDLE;
 static volatile uint8_t s_start_request = 0U;
@@ -563,7 +562,7 @@ DataCollect_State_t DataCollect_GetState(void)
     return s_state;
 }
 
-static void DataCollectBenchTask(void *argument)
+void DataCollectBenchTask(void *argument)
 {
     (void)argument;
 

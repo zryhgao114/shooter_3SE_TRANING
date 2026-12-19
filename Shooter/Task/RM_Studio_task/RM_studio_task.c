@@ -12,6 +12,7 @@
 #include "DJI3508.h"
 #include "DM4310_pitch.h"
 #include "statemachine.h"
+#include "Data_Collect.h"
 
 /*
  * RM Studio MCU integration for this firmware.
@@ -44,6 +45,7 @@
 
 volatile uint32_t g_rm_studio_register_failures = 0U;
 
+#if COLLECET_FLAG == 0
 /* 摩擦轮没有位置环，只有速度环；三个轮子的监控量必须用不同名字。 */
 static const char *const kShooterWatchNames[3][4] = {
     {"Fric1.TargetSpeed", "Fric1.Speed", "Fric1.Error", "Fric1.SpeedOut"},
@@ -56,6 +58,7 @@ static const char *const kShooterFilterNames[3] = {
     "Fric2.Filter_Param",
     "Fric3.Filter_Param",
 };
+#endif
 
 /* UART1 逐字节中断接收。接收字节送进 RM Studio 的软件环形缓冲。 */
 static uint8_t s_rm_studio_rx_byte = 0U;
@@ -150,6 +153,7 @@ static RM_StudioVehicleState RM_StudioVehicleStateHook(void)
     return RM_STUDIO_VEHICLE_SAFE;
 }
 
+#if COLLECET_FLAG == 0
 /* ======================= Yaw 对象（DM6006） ======================= */
 static void RM_StudioRegisterYawBlock(void)
 {
@@ -458,6 +462,8 @@ static void RM_StudioRegisterRemoteBlock(void)
         100, 500));
 }
 
+#endif
+
 void RM_StudioTask(void *argument)
 {
     (void)argument;
@@ -476,14 +482,14 @@ void RM_StudioTask(void *argument)
 void RM_StudioBoardInit(void)
 {
     /* ---------------- 按对象分块注册 ---------------- */
-    #if COLOECET_FLAG == 0
+    #if COLLECET_FLAG == 0
     RM_StudioRegisterYawBlock();
     RM_StudioRegisterPitchBlock();
     RM_StudioRegisterDialBlock();
     RM_StudioRegisterShooterBlock();
     RM_StudioRegisterRemoteBlock();
 
-    #elif COLOECET_FLAG == 1
+    #elif COLLECET_FLAG == 1
     RM_StudioRegisterWatchF32("DataCollect", "Input",
                               &g_data_collect_input, "", 100, 500);
     RM_StudioRegisterWatchU32("DataCollect", "ElapsedMs",
