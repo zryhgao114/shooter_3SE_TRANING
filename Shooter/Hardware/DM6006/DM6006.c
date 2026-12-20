@@ -77,6 +77,11 @@ void DM6006Motor_ParaHandle(motor_t *mot, uint8_t adata[])
 {
     if (mot == NULL || adata == NULL) return;
 
+    if (mot->feedback.FrameCounter == 0U)
+    {
+        Motor_ResetRuntime(mot);
+    }
+
     mot->feedback.FrameCounter++;
     mot->error_id = (uint8_t)(adata[0] >> 4);
     mot->feedback.Temperature = (int16_t)(int8_t)adata[7];

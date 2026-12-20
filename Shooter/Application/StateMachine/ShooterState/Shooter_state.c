@@ -13,16 +13,20 @@
 /*
  * 发射机构状态机
  *
- *   READY : 摩擦轮慢速待机（默认 1500 rpm），拨盘保持位置
- *   PUSH  : 摩擦轮从当前转速按斜坡加速到 PUSH 速度（默认 4300 rpm），
- *           到速稳定后才允许拨盘拨弹
+ *   READY : 摩擦轮慢速待机，拨盘释放（不保持也不步进）
+ *   PUSH  : 摩擦轮斜坡加速到 PUSH 速度；拨盘按周期推弹：
+ *           大角度 -> 停 SHOOT_STIR_GAP_MS(1s) -> 小角度 -> 停 SHOOT_STIR_CYCLE_GAP_MS(3s) -> 循环
+ *   LOAD  : 摩擦轮释放，拨盘按 SHOOT_LOAD_SPEED_RAD_S 匀速向上推，
+ *           持续 SHOOT_LOAD_PUSH_TIME_MS 后停止（S1=1 上，S2=3 下，云台 FINE）
  *   STOP/BLOCK : 释放摩擦轮和拨盘
  *
- * 任务侧只负责按 state.shoot_state 调 Ready/Push/Block，并每 1ms 调 Run。
+ * 任务侧只负责按 state.shoot_state 调 Ready/Push/Load/Block，并每 1ms 调 Run。
  */
 
-/* 模块内部使用，不放到公共头文件 */
-#define FIRE_REQUIRES_FRIC_READY 1
+/* 模块内部使用，不放到公共头文件
+ * 0：PUSH 状态只要求拨盘反馈有效，就按大/小角度交替一格一格拨（当前需求）
+ * 1：还要等三轮实际转速到目标 95% 才允许拨弹（带弹测试建议改回 1） */
+#define FIRE_REQUIRES_FRIC_READY 0
 #define SHOOT_PI                3.14159265f
 
 typedef struct
@@ -36,17 +40,58 @@ ShooterState_t g_shooter_state;
 static FbWatch_t s_fric_watch[3];
 static FbWatch_t s_dial_watch;
 static TickType_t s_last_enable;
-static uint16_t s_dir_err_ms[3];
-
-static bool FbAlive(FbWatch_t *w, uint32_t count, TickType_t now)
+/* 拨盘是位置速度模式：PUSH/LOAD 才发使能+位置速度帧，其余状态发失能帧 */
+static bool s_dial_enabled;
+static bool s_dial_ctrl_valid;
+typedef enum
 {
+    STIR_IDLE = 0U,        /* 尚未发本周期的大角度 */
+    STIR_LARGE,            /* 正在走大角度（可能拆成多个子步） */
+    STIR_GAP_LARGE_SMALL,  /* 大角度到位后停 SHOOT_STIR_GAP_MS */
+    STIR_SMALL,            /* 正在走小角度 */
+    STIR_GAP_CYCLE         /* 小角度到位后停 SHOOT_STIR_CYCLE_GAP_MS */
+} StirPhase_t;
+
+static StirPhase_t s_stir_phase;
+static float s_stir_remaining_rad;     /* 当前这一格还剩多少角度没发 */
+static TickType_t s_stir_resume_tick;  /* 停顿结束、开始下一格的时间 */
+static TickType_t s_load_start_tick;   /* LOAD 开始缓慢推弹的时间 */
+/* PROTECT 制动回差状态：每轮独立，避免零速附近反复满幅反接造成颤动 */
+static bool s_fric_brake_active[3];
+
+static void Shoot_ResetStirCycle(void)
+{
+    s_stir_phase = STIR_IDLE;
+    s_stir_remaining_rad = 0.0f;
+    s_stir_resume_tick = 0U;
+}
+
+static bool FbAlive(FbWatch_t *w, motor_t *mot, TickType_t now)
+{
+    const uint32_t count = mot->feedback.FrameCounter;
+
+    if (count == 0U)
+    {
+        /* FrameCounter==0：电机断电重启/未收到反馈，清掉该电机旧的角度与目标 */
+        Motor_ResetRuntime(mot);
+        w->last_count = 0U;
+        return false;
+    }
+
     if (count != w->last_count)
     {
         w->last_count = count;
         w->last_change = now;
     }
-    return (w->last_count != 0U) &&
-           ((TickType_t)(now - w->last_change) < pdMS_TO_TICKS(SHOOT_FB_TIMEOUT_MS));
+    if ((TickType_t)(now - w->last_change) < pdMS_TO_TICKS(SHOOT_FB_TIMEOUT_MS))
+    {
+        return true;
+    }
+
+    /* 反馈超时：把该电机 FrameCounter 清 0；下一轮起走上面的清零/重同步流程 */
+    Motor_ResetRuntime(mot);
+    w->last_count = 0U;
+    return false;
 }
 
 static float FricRpmToRadS(float rpm)
@@ -54,15 +99,7 @@ static float FricRpmToRadS(float rpm)
     return (rpm / 60.0f) * 2.0f * SHOOT_PI / (float)DJI3508_REDUCTIONRATIO;
 }
 
-/* 把角度折算到 (-π, π]：拨盘目标会一直累加，比较“到位”时必须回绕 */
-static float ShootWrapPi(float angle)
-{
-    const float two_pi = 6.2831853f;
-    angle = fmodf(angle + 3.14159265f, two_pi);
-    if (angle < 0.0f) angle += two_pi;
-    return angle - 3.14159265f;
-}
-
+#if FIRE_REQUIRES_FRIC_READY
 static bool FricReady(float target, bool fric_fb)
 {
     if (target <= 0.0f || !fric_fb) return false;
@@ -77,17 +114,21 @@ static bool FricReady(float target, bool fric_fb)
     }
     return true;
 }
+#endif
 
 void Shoot_Init(void)
 {
     memset(&g_shooter_state, 0, sizeof(g_shooter_state));
     memset(s_fric_watch, 0, sizeof(s_fric_watch));
     memset(&s_dial_watch, 0, sizeof(s_dial_watch));
-    memset(s_dir_err_ms, 0, sizeof(s_dir_err_ms));
 
     s_last_enable = xTaskGetTickCount();
+    s_dial_enabled = false;
+    s_dial_ctrl_valid = false;
+    s_load_start_tick = 0U;
+    memset(s_fric_brake_active, 0, sizeof(s_fric_brake_active));
+    Shoot_ResetStirCycle();
 
-    DM4310Enable(CAN_Instance[DIAL_CAN_INDEX].tx_queue);
     vTaskDelay(pdMS_TO_TICKS(10));
 }
 
@@ -98,10 +139,12 @@ void Shoot_Ready(void)
 
     if (rpm < 0.0f) rpm = -rpm;
 
-    if (g_shooter_state.active == 0U)
+    if (g_shooter_state.mode != 1U)
     {
         /* 接管瞬间把拨盘锚回实测，避免从 0 冲过去 */
         DM4310Release();
+        s_dial_ctrl_valid = false;
+        Shoot_ResetStirCycle();
     }
 
     g_shooter_state.mode         = 1U;
@@ -118,10 +161,12 @@ void Shoot_Push(void)
 
     if (rpm < 0.0f) rpm = -rpm;
 
-    if (g_shooter_state.active == 0U)
+    if (g_shooter_state.mode != 2U)
     {
         /* 接管瞬间把拨盘锚回实测，避免从 0 冲过去 */
         DM4310Release();
+        s_dial_ctrl_valid = false;
+        Shoot_ResetStirCycle();
     }
 
     g_shooter_state.mode         = 2U;
@@ -129,6 +174,30 @@ void Shoot_Push(void)
     g_shooter_state.fric_enabled = 1U;
     g_shooter_state.push_rpm     = rpm;
     g_shooter_state.target_rad_s = FricRpmToRadS(rpm);
+}
+
+/*
+ * LOAD（S1 上=1，S2 下=3，云台 FINE）：
+ * 摩擦轮释放；拨盘使能后按 SHOOT_LOAD_SPEED_RAD_S 匀速向上推，
+ * 持续 SHOOT_LOAD_PUSH_TIME_MS 后停在最终目标。离开 LOAD 再进可重新触发。
+ */
+void Shoot_Load(void)
+{
+    if (g_shooter_state.mode != 3U)
+    {
+        DM4310Release();
+        s_dial_ctrl_valid = false;
+        s_load_start_tick = 0U;
+        g_shooter_state.load_running = 0U;
+        g_shooter_state.load_done = 0U;
+        Shoot_ResetStirCycle();
+    }
+
+    g_shooter_state.mode         = 3U;
+    g_shooter_state.active       = 1U;
+    g_shooter_state.fric_enabled = 0U;
+    g_shooter_state.target_rad_s = 0.0f;
+    g_shooter_state.blocked      = 0U;
 }
 
 /* STOP/BLOCK：两轴释放 */
@@ -149,6 +218,54 @@ void Shoot_Block(void)
 
     DJI3508Release();
     DM4310Release();
+    s_dial_ctrl_valid = false;
+    s_load_start_tick = 0U;
+    g_shooter_state.load_running = 0U;
+    g_shooter_state.load_done = 0U;
+    Shoot_ResetStirCycle();
+}
+
+/*
+ * PROTECT 状态下的摩擦轮紧急制动：
+ * 高速给满幅反向电流（钳位 MAX），低速按 |速度|×KP 线性收回并以 MAX 限幅。
+ * 之前低速也硬切 ±16000 会在 0 rad/s 附近反复满幅反接，形成正负交替的力矩脉冲，
+ * 电机看起来没转但抖动/发麻；加 START/STOP 回差后，停稳后不会在零速附近来回触发。
+ * 每个轮都按自己的 dir 取制动方向（现在三轮统一 FORWARD）。
+ */
+static void Shoot_FricEmergencyBrake(void)
+{
+    for (int i = 0; i < 3; i++)
+    {
+        float speed = DJI3508[i].realrotationrate;
+        float abs_speed = fabsf(speed);
+        DJI3508[i].targetrotationrate = 0.0f;
+        if (DJI3508[i].speedPID != NULL) PID_Reset(DJI3508[i].speedPID);
+
+        if (!s_fric_brake_active[i])
+        {
+            if (abs_speed > SHOOT_FRIC_PROTECT_START_RAD_S)
+            {
+                s_fric_brake_active[i] = true;
+            }
+        }
+        else if (abs_speed <= SHOOT_FRIC_PROTECT_STOP_RAD_S)
+        {
+            s_fric_brake_active[i] = false;
+        }
+
+        if (s_fric_brake_active[i])
+        {
+            float brake = abs_speed * SHOOT_FRIC_PROTECT_BRAKE_KP;
+            if (brake > SHOOT_FRIC_PROTECT_BRAKE_CURRENT_MAX)
+                brake = SHOOT_FRIC_PROTECT_BRAKE_CURRENT_MAX;
+            const float dir = (float)DJI3508[i].dir;
+            DJI3508[i].out = (speed > 0.0f) ? (-dir * brake) : (dir * brake);
+        }
+        else
+        {
+            DJI3508[i].out = 0.0f;
+        }
+    }
 }
 
 /* 1ms 整体运行：摩擦轮斜坡 + 拨盘拨弹 + 发帧 */
@@ -156,30 +273,73 @@ void Shoot_Run(void)
 {
     const TickType_t now = xTaskGetTickCount();
 
+    if (state.rc_state != PROTECT)
+    {
+        for (int i = 0; i < 3; i++) s_fric_brake_active[i] = false;
+    }
+
     /* 逐个判活，不用 && 短路，保证三个看门狗每周期都刷新 */
     bool fric_fb = true;
     for (int i = 0; i < 3; i++)
     {
-        if (!FbAlive(&s_fric_watch[i], DJI3508[i].feedback.FrameCounter, now))
+        if (!FbAlive(&s_fric_watch[i], &DJI3508[i], now))
         {
             fric_fb = false;
         }
     }
-    const bool dial_fb = FbAlive(&s_dial_watch, DM4310.feedback.FrameCounter, now);
+    const bool dial_fb = FbAlive(&s_dial_watch, &DM4310, now);
+    const bool push_mode = (g_shooter_state.mode == 2U);
+    const bool load_mode = (g_shooter_state.mode == 3U);
+    const bool dial_run = push_mode || load_mode;
 
-    if ((TickType_t)(now - s_last_enable) >= pdMS_TO_TICKS(SHOOT_DM_ENABLE_PERIOD_MS))
+    /*
+     * DM4310 位置速度模式：失能后重新进入 PUSH/LOAD 要先发使能帧，
+     * 运行中每 500ms 补发使能（不影响已经使能的电机）。
+     */
+    bool dial_enable_queued = false;
+    if (!dial_run)
+    {
+        s_dial_enabled = false;
+    }
+    else if (!s_dial_enabled ||
+             (TickType_t)(now - s_last_enable) >= pdMS_TO_TICKS(SHOOT_DM_ENABLE_PERIOD_MS))
     {
         s_last_enable = now;
         DM4310Enable(CAN_Instance[DIAL_CAN_INDEX].tx_queue);
+        s_dial_enabled = true;
+        dial_enable_queued = true;
     }
 
     g_shooter_state.fric_fb_lost = fric_fb ? 0U : 1U;
     g_shooter_state.dial_fb_lost = dial_fb ? 0U : 1U;
 
-    const bool active = (g_shooter_state.mode == 1U) || (g_shooter_state.mode == 2U);
+    /* PROTECT：摩擦轮速度不为零就紧急制动，拨盘保持失能，不再进入正常发射逻辑 */
+    if (state.rc_state == PROTECT)
+    {
+        g_shooter_state.active = 0U;
+        g_shooter_state.firing = 0U;
+        g_shooter_state.blocked = 0U;
+        g_shooter_state.fric_enabled = 0U;
+        g_shooter_state.fric_cmd_rad_s = 0.0f;
+        s_dial_enabled = false;
+        s_dial_ctrl_valid = false;
+        s_load_start_tick = 0U;
+        g_shooter_state.load_running = 0U;
+        g_shooter_state.load_done = 0U;
+        Shoot_ResetStirCycle();
+
+        Shoot_FricEmergencyBrake();
+        DM4310Release();
+        DJI3508Send(CAN_Instance[SHOOTER_FRIC_CAN_INDEX].tx_queue);
+        DM4310Send(CAN_Instance[DIAL_CAN_INDEX].tx_queue);
+        return;
+    }
+
+    const bool fric_run = (g_shooter_state.mode == 1U) || (g_shooter_state.mode == 2U);
+    const bool active = fric_run || load_mode;
 
     /* ---- 摩擦轮：按斜坡逼近当前档位目标 ---- */
-    if (active && fric_fb)
+    if (fric_run && fric_fb)
     {
         const float goal = g_shooter_state.target_rad_s;
         const float step = SHOOT_FRIC_RAMP_RAD_S2 * SHOOT_PERIOD_S;
@@ -197,80 +357,178 @@ void Shoot_Run(void)
             g_shooter_state.fric_cmd_rad_s = goal;
         }
 
-        /* 转向自检：目标为正、实测持续为负，说明该路 dir 配反 */
+        /*
+         * 不再用反馈符号自动置 dir_fault_mask 并切断三轮：
+         * 三轮换向统一由 SHOOTER_FRIC_DIRECTION 的电流极性处理，避免符号约定差异
+         * 把正常转动的三轮误判成“方向故障”后锁死（PUSH 一直不转）。
+         */
+        g_shooter_state.dir_fault_mask = 0U;
+        g_shooter_state.fric_enabled   = 1U;
         for (int i = 0; i < 3; i++)
         {
-            if (g_shooter_state.fric_cmd_rad_s > 2.0f &&
-                DJI3508[i].realrotationrate < -0.5f)
-            {
-                if (s_dir_err_ms[i] < 60000U) ++s_dir_err_ms[i];
-                if (s_dir_err_ms[i] >= 100U)
-                {
-                    g_shooter_state.dir_fault_mask |= (uint8_t)(1U << i);
-                }
-            }
-            else
-            {
-                s_dir_err_ms[i] = 0U;
-            }
+            DJI3508[i].targetrotationrate = g_shooter_state.fric_cmd_rad_s;
         }
-
-        if (g_shooter_state.dir_fault_mask != 0U)
-        {
-            g_shooter_state.fric_enabled   = 0U;
-            g_shooter_state.fric_cmd_rad_s = 0.0f;
-            DJI3508Release();
-        }
-        else
-        {
-            for (int i = 0; i < 3; i++)
-            {
-                DJI3508[i].targetrotationrate = g_shooter_state.fric_cmd_rad_s;
-            }
-            DJI3508Control();
-        }
+        DJI3508Control();
     }
     else
     {
         g_shooter_state.fric_cmd_rad_s = 0.0f;
+        g_shooter_state.fric_enabled = 0U;
         DJI3508Release();
     }
 
-    /* ---- 拨盘：只有 PUSH 且摩擦轮到速、上一格到位才拨 ---- */
+    /*
+     * ---- 拨盘：只有 PUSH/LOAD 才使能并下发位置速度帧；READY/STOP/BLOCK 一律发失能帧 ----
+     * PUSH 内也要等摩擦轮到速、上一格到位才下发下一格。
+     * 位置速度模式下失能帧才是真正不出力；只发零位置 float 会让电机顶住 0 位。
+     */
     bool firing  = false;
     bool blocked = false;
+    bool dial_txframe = true;
 
-    if (active && dial_fb)
+    if (!dial_run)
     {
+        DM4310Release();
+        s_dial_ctrl_valid = false;
+    }
+    else if (!dial_fb)
+    {
+        /* PUSH/LOAD 但还没拿到拨盘反馈：持续发使能帧请求反馈，暂时不下发位置指令 */
+        if (!dial_enable_queued)
+        {
+            DM4310Enable(CAN_Instance[DIAL_CAN_INDEX].tx_queue);
+            s_last_enable = now;
+        }
+        dial_txframe = false;
+        /* 反馈掉线时该电机运行期数据已在 FbAlive 里清零，恢复后重新锚定当前实测角 */
+        s_dial_ctrl_valid = false;
+        Shoot_ResetStirCycle();
+        if (load_mode)
+        {
+            s_load_start_tick = 0U;
+            g_shooter_state.load_running = 0U;
+            g_shooter_state.load_done = 0U;
+        }
+    }
+    else if (load_mode)
+    {
+        if (!s_dial_ctrl_valid)
+        {
+            /* 进入 LOAD 第一次拿到反馈：锚当前位置并开始计时 */
+            DM4310.targetangle = DM4310.realangle;
+            if (DM4310.positionPID != NULL) PID_Reset(DM4310.positionPID);
+            if (DM4310.speedPID != NULL) PID_Reset(DM4310.speedPID);
+            s_load_start_tick = now;
+            s_dial_ctrl_valid = true;
+            g_shooter_state.load_done = 0U;
+        }
+
+        const uint32_t elapsed_ticks = (uint32_t)(now - s_load_start_tick);
+        const bool running = elapsed_ticks < (uint32_t)pdMS_TO_TICKS(SHOOT_LOAD_PUSH_TIME_MS);
+        if (running)
+        {
+            /* 位置速度模式：每 1ms 累加一点目标角，等效拨盘以固定低速匀速转动 */
+            float next = DM4310.targetangle +
+                         (float)SHOOT_LOAD_DIRECTION_SIGN * SHOOT_LOAD_SPEED_RAD_S * SHOOT_PERIOD_S;
+            DM4310.targetangle = DM4310WrapPosition(next);
+        }
+        g_shooter_state.load_running = running ? 1U : 0U;
+        g_shooter_state.load_done = running ? 0U : 1U;
+
+        DM4310Control();
+    }
+    else if (dial_fb) /* PUSH：大角度 -> 停1s -> 小角度 -> 停3s，循环 */
+    {
+        if (!s_dial_ctrl_valid)
+        {
+            /* 首次拿到有效反馈时锚回实测，避免刚使能就冲向旧目标 */
+            DM4310.targetangle = DM4310.realangle;
+            if (DM4310.positionPID != NULL) PID_Reset(DM4310.positionPID);
+            if (DM4310.speedPID != NULL) PID_Reset(DM4310.speedPID);
+            Shoot_ResetStirCycle();
+            s_dial_ctrl_valid = true;
+        }
+
         bool fric_ok = true;
 #if FIRE_REQUIRES_FRIC_READY
-        fric_ok = (g_shooter_state.mode == 2U) &&
-                  (g_shooter_state.fric_enabled != 0U) &&
+        fric_ok = (g_shooter_state.fric_enabled != 0U) &&
                   FricReady(g_shooter_state.target_rad_s, fric_fb);
 #else
-        fric_ok = (g_shooter_state.mode == 2U);
+        fric_ok = true;
 #endif
 
         const bool settled =
-            fabsf(ShootWrapPi(DM4310.targetangle - DM4310.realangle)) <
+            fabsf(DM4310WrapPosition(DM4310.targetangle - DM4310.realangle)) <
             SHOOT_STIR_MAX_PENDING_RAD;
 
-        if ((g_shooter_state.mode == 2U) && fric_ok && settled)
+        if (fric_ok && settled)
         {
-            DM4310.targetangle += (float)SHOOT_STIR_STEP_SIGN * SHOOT_STIR_STEP_RAD;
-            firing = true;
-            ++g_shooter_state.stir_steps;
+            switch (s_stir_phase)
+            {
+            case STIR_IDLE:
+                /* 周期开始：先走大角度 */
+                s_stir_remaining_rad = SHOOT_STIR_STEP_LARGE_RAD;
+                s_stir_phase = STIR_LARGE;
+                ++g_shooter_state.stir_steps;
+                break;
+
+            case STIR_LARGE:
+                if (s_stir_remaining_rad <= 0.0001f)
+                {
+                    /* 大角度到位：停 1s 再走小角度 */
+                    s_stir_phase = STIR_GAP_LARGE_SMALL;
+                    s_stir_resume_tick = now + pdMS_TO_TICKS(SHOOT_STIR_GAP_MS);
+                }
+                break;
+
+            case STIR_GAP_LARGE_SMALL:
+                if ((int32_t)(now - s_stir_resume_tick) >= 0)
+                {
+                    s_stir_remaining_rad = SHOOT_STIR_STEP_SMALL_RAD;
+                    s_stir_phase = STIR_SMALL;
+                    ++g_shooter_state.stir_steps;
+                }
+                break;
+
+            case STIR_SMALL:
+                if (s_stir_remaining_rad <= 0.0001f)
+                {
+                    /* 小角度到位：一个周期结束，停 3s */
+                    s_stir_phase = STIR_GAP_CYCLE;
+                    s_stir_resume_tick = now + pdMS_TO_TICKS(SHOOT_STIR_CYCLE_GAP_MS);
+                }
+                break;
+
+            case STIR_GAP_CYCLE:
+            default:
+                if ((int32_t)(now - s_stir_resume_tick) >= 0)
+                {
+                    /* 周期停顿结束：下一周期重新从大角度开始 */
+                    s_stir_remaining_rad = SHOOT_STIR_STEP_LARGE_RAD;
+                    s_stir_phase = STIR_LARGE;
+                    ++g_shooter_state.stir_steps;
+                }
+                break;
+            }
+
+            if ((s_stir_phase == STIR_LARGE || s_stir_phase == STIR_SMALL) &&
+                s_stir_remaining_rad > 0.0001f)
+            {
+                float chunk = s_stir_remaining_rad;
+                if (chunk > SHOOT_STIR_SUBSTEP_MAX_RAD) chunk = SHOOT_STIR_SUBSTEP_MAX_RAD;
+                DM4310.targetangle = DM4310WrapPosition(
+                    DM4310.targetangle + (float)SHOOT_STIR_STEP_SIGN * chunk);
+                s_stir_remaining_rad -= chunk;
+                if (s_stir_remaining_rad < 0.0001f) s_stir_remaining_rad = 0.0f;
+                firing = true;
+            }
         }
-        else if ((g_shooter_state.mode == 2U) && !fric_ok)
+        else if (!fric_ok)
         {
             blocked = true;
         }
 
         DM4310Control();
-    }
-    else
-    {
-        DM4310Release();
     }
 
     g_shooter_state.active   = active ? 1U : 0U;
@@ -278,5 +536,8 @@ void Shoot_Run(void)
     g_shooter_state.blocked  = blocked ? 1U : 0U;
 
     DJI3508Send(CAN_Instance[SHOOTER_FRIC_CAN_INDEX].tx_queue);
-    DM4310Send(CAN_Instance[DIAL_CAN_INDEX].tx_queue);
+    if (dial_txframe)
+    {
+        DM4310Send(CAN_Instance[DIAL_CAN_INDEX].tx_queue);
+    }
 }

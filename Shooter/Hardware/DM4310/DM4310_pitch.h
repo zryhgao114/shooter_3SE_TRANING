@@ -5,14 +5,20 @@
 #include "motor_init.h"
 
 /*
- * 云台 pitch：DM4310（MIT 协议），新接线挂在 FDCAN1，与三个摩擦轮共总线。
+ * 云台 pitch：DM4310（MIT 模式），新接线挂在 FDCAN2，与拨盘 DM4310 共总线。
  * 控制结构沿用 main 12.16 的云台 pitch：位置环 PID -> 速度环 PID -> 力矩，
  * 不再使用 LADRC；两环 PID 参数全部在本头文件配置。
+ *
+ * 电机调试助手里是“MIT 模式”：CAN ID = 0x06（按电机里实际配置的 CAN ID 字面值填），
+ * Master ID = 0x16。MIT 控制帧/使能帧 ID 就等于配置的 CAN ID（0x06），
+ * 不能再用位置速度模式的 float 帧；本驱动与拨盘的位置速度模式不同。
+ * 反馈帧是统一的 MIT 位域格式。
  */
-#define GIMBAL_PITCH_CAN_INDEX        SYSTEM_CAN1_INDEX
+#define GIMBAL_PITCH_CAN_INDEX        SYSTEM_CAN2_INDEX
 #define GIMBAL_PITCH_MOTOR_TYPE       MOTOR_DM4310
-#define GIMBAL_PITCH_MOTOR_ID         0x01U
-#define GIMBAL_PITCH_FEEDBACK_ID      0x11U
+#define GIMBAL_PITCH_CAN_ID           0x06U
+#define GIMBAL_PITCH_MOTOR_ID         GIMBAL_PITCH_CAN_ID
+#define GIMBAL_PITCH_FEEDBACK_ID      0x16U
 #define GIMBAL_PITCH_MOTOR_MASK       0x7FFU
 #define GIMBAL_PITCH_DIRECTION        1
 #define GIMBAL_PITCH_CONTROL_MODE     MODE_MIT
@@ -21,9 +27,13 @@
 #define PITCH_DM_PI                   3.1415926535f
 #define PITCH_DM_TWO_PI               (2.0f * PITCH_DM_PI)
 
-//DM4310 MIT 协议量程（必须与电机上位机 PMAX/VMAX/TMAX 一致）: ±12.5rad / ±30rad/s / ±10N·m
-#define PITCH_DM_P_MIN                (-12.5f)
-#define PITCH_DM_P_MAX                (12.5f)
+/*
+ * DM4310 反馈位域量程（MIT 格式，必须与电机上位机 PMAX/VMAX/TMAX 一致）。
+ * 位置映射是对称的 ±PMAX：PMAX=3.14 时 P_MIN 必须也是 -3.14，
+ * 只改 P_MAX 会让反馈位置整体偏移并缩小到约 1/4。
+ */
+#define PITCH_DM_P_MAX                (3.14f)
+#define PITCH_DM_P_MIN                (-PITCH_DM_P_MAX)
 #define PITCH_DM_V_MIN                (-30.0f)
 #define PITCH_DM_V_MAX                (30.0f)
 #define PITCH_DM_T_MIN                (-10.0f)
@@ -48,7 +58,7 @@
 #define GIMBAL_PITCH_SPEED_KP         1.0f
 #define GIMBAL_PITCH_SPEED_KI         0.1f
 #define GIMBAL_PITCH_SPEED_KD         0.0f
-#define GIMBAL_PITCH_SPEED_OUT_MAX    1.0f      /* N*m，速度环输出/力矩硬限幅 */
+#define GIMBAL_PITCH_SPEED_OUT_MAX    3.0f      /* N*m，速度环输出/力矩硬限幅（原 1.0 偏小，静摩擦下起不来） */
 #define GIMBAL_PITCH_SPEED_INT_MAX    50.0f
 #define GIMBAL_PITCH_SPEED_FILTER_PARAM 0.3f
 

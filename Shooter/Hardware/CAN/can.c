@@ -25,6 +25,7 @@ CAN_Instance_t   CAN_Instance[CAN_COUNT];
 QueueSetHandle_t        CAN_Queue = NULL;
 
 volatile uint32_t g_can_start_error = 0U;
+volatile uint32_t g_can2_pitch_rx_id = 0U;
 
 /* 每路总线上一次 bus-off 恢复的时刻，0 表示当前不在 bus-off */
 static TickType_t s_can_recover_tick[CAN_COUNT];
@@ -39,11 +40,11 @@ static void CAN_Register(void)
 {
     memset(CAN_Instance, 0, sizeof(CAN_Instance));
 
-    /* CAN1：pitch DM4310 + 3 个摩擦轮 DJI3508，接收走 FIFO0 */
+    /* CAN1：yaw DM6006 + 3 个摩擦轮 DJI3508，接收走 FIFO0 */
     CAN_Instance[SYSTEM_CAN1_INDEX].can = &hfdcan1;
     CAN_Instance[SYSTEM_CAN1_INDEX].rx_fifo = FDCAN_RX_FIFO0;
 
-    /* CAN2：yaw DM6006 + 拨盘 DM4310，接收走 FIFO1 */
+    /* CAN2：pitch DM4310 + 拨盘 DM4310，接收走 FIFO1 */
     CAN_Instance[SYSTEM_CAN2_INDEX].can = &hfdcan2;
     CAN_Instance[SYSTEM_CAN2_INDEX].rx_fifo = FDCAN_RX_FIFO1;
 
@@ -109,10 +110,10 @@ static void CAN_Fliter(FDCAN_HandleTypeDef *hfdcan)
 {
    if( hfdcan == &hfdcan1 )
    {
-    /* CAN1：pitch DM4310 反馈 0x11 + 3 个摩擦轮 0x201~0x203，统一进 FIFO0。
+    /* CAN1：yaw DM6006 反馈 0x17 + 3 个摩擦轮 0x201~0x203，统一进 FIFO0。
      * StdFiltersNbr 必须 >= 2（见 Core/Src/fdcan.c）。 */
     static const CAN_Fliter_t can1_filters[] = {
-        { 0U, GIMBAL_PITCH_FEEDBACK_ID, (GIMBAL_PITCH_MOTOR_MASK & 0x7FFU), FDCAN_FILTER_TO_RXFIFO0, FDCAN_STANDARD_ID },
+        { 0U, GIMBAL_YAW_FEEDBACK_ID, (GIMBAL_YAW_MOTOR_MASK & 0x7FFU), FDCAN_FILTER_TO_RXFIFO0, FDCAN_STANDARD_ID },     //DM6006 yaw
         { 1U, SHOOTER_FRIC_TX_ID, (SHOOTER_FRIC_MASK & 0x7FFU), FDCAN_FILTER_TO_RXFIFO0, FDCAN_STANDARD_ID },
     };
     CAN_ConfigFilters(hfdcan, can1_filters, sizeof(can1_filters) / sizeof(can1_filters[0]));
@@ -121,16 +122,26 @@ static void CAN_Fliter(FDCAN_HandleTypeDef *hfdcan)
 
    if( hfdcan == &hfdcan2 )
    {
-    /* CAN2：yaw DM6006 反馈 0x017 + 拨盘 DM4310 反馈 0x018，统一进 FIFO1。 */
+    /* CAN2：pitch DM4310 反馈 0x16 + 拨盘 DM4310 反馈 0x18，统一进 FIFO1。 */
     static const CAN_Fliter_t can2_filters[] = {
-        { 0U, GIMBAL_YAW_FEEDBACK_ID, (GIMBAL_YAW_MOTOR_MASK & 0x7FFU), FDCAN_FILTER_TO_RXFIFO1, FDCAN_STANDARD_ID },     //DM6006电机
+        { 0U, GIMBAL_PITCH_FEEDBACK_ID, (GIMBAL_PITCH_MOTOR_MASK & 0x7FFU), FDCAN_FILTER_TO_RXFIFO1, FDCAN_STANDARD_ID },   //DM4310 pitch
         { 1U, DIAL_FEEDBACK_ID, (DIAL_MASK & 0x7FFU), FDCAN_FILTER_TO_RXFIFO1, FDCAN_STANDARD_ID },                        //DM4310拨盘
     };
     CAN_ConfigFilters(hfdcan, can2_filters, sizeof(can2_filters) / sizeof(can2_filters[0]));
     (void)HAL_FDCAN_ConfigFifoWatermark(hfdcan, FDCAN_CFG_RX_FIFO1, 1U);
    }
 
-    HAL_FDCAN_ConfigGlobalFilter(hfdcan, FDCAN_REJECT, FDCAN_REJECT, FDCAN_REJECT_REMOTE, FDCAN_REJECT_REMOTE);
+    if (hfdcan == &hfdcan2)
+    {
+        /* CAN2 只有 pitch + 拨盘：未匹配的也收进 FIFO1，兜底兼容 Master ID 不是 0x16 的情况
+         * （回调里再按反馈字节低 4 位的电机 ID 认领，见 Can2Received_infoHandle） */
+        HAL_FDCAN_ConfigGlobalFilter(hfdcan, FDCAN_ACCEPT_IN_RX_FIFO1, FDCAN_REJECT,
+                                     FDCAN_REJECT_REMOTE, FDCAN_REJECT_REMOTE);
+    }
+    else
+    {
+        HAL_FDCAN_ConfigGlobalFilter(hfdcan, FDCAN_REJECT, FDCAN_REJECT, FDCAN_REJECT_REMOTE, FDCAN_REJECT_REMOTE);
+    }
 }
 
 /* bus-off 恢复：电机未上电/未初始化时周期帧没有 ACK，
@@ -228,7 +239,7 @@ bool Send_Data(FDCAN_HandleTypeDef *can, uint32_t id, const uint8_t *data, uint8
     return (HAL_FDCAN_AddMessageToTxFifoQ(can, &hdr, (uint8_t *)data) == HAL_OK);
 }
 
-/* CAN1 接收 FIFO0：pitch DM4310 + 摩擦轮 DJI3508 */
+/* CAN1 接收 FIFO0：yaw DM6006 + 摩擦轮 DJI3508 */
 void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
 {
   FDCAN_RxHeaderTypeDef RxHeader;
@@ -248,7 +259,7 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
   }
 }
 
-/* CAN2 接收 FIFO1：yaw DM6006 + 拨盘 DM4310 */
+/* CAN2 接收 FIFO1：pitch DM4310 + 拨盘 DM4310 */
 void HAL_FDCAN_RxFifo1Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo1ITs)
 {
     FDCAN_RxHeaderTypeDef RxHeader;
@@ -268,14 +279,14 @@ void HAL_FDCAN_RxFifo1Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo1ITs)
     }
 }
 
-//CAN1处理pitch DM4310和3个DJI摩擦轮
+//CAN1处理yaw DM6006和3个DJI摩擦轮
 void Can1Received_infoHandle(uint32_t stdid, uint8_t adata[])
 {
   if (adata == NULL) return;
 
-  if (stdid == GIMBAL_PITCH_FEEDBACK_ID)
+  if (stdid == GIMBAL_YAW_FEEDBACK_ID) //DM6006 yaw
   {
-      DM4310_PitchParaHandle(&DM4310_Pitch, adata);
+      DM6006Motor_ParaHandle(&DM6006, adata);
       return;
   }
   if (stdid >= (SHOOTER_FRIC_TX_ID + SHOOTER_FRIC_LEFT_MOTOR_ID) &&
@@ -287,7 +298,7 @@ void Can1Received_infoHandle(uint32_t stdid, uint8_t adata[])
   }
 }   
 
-//CAN2处理DM6006和DM4310拨盘
+//CAN2处理DM4310 pitch和DM4310拨盘
 void Can2Received_infoHandle(uint32_t stdid, uint8_t adata[])
 {
   if (adata == NULL) return;
@@ -297,9 +308,11 @@ void Can2Received_infoHandle(uint32_t stdid, uint8_t adata[])
       DM4310Motor_ParaHandle(&DM4310, adata);
       return;
   }
-  if (stdid == GIMBAL_YAW_FEEDBACK_ID) //DM6006 yaw
+  if (stdid == GIMBAL_PITCH_FEEDBACK_ID ||
+      (adata[0] & 0x0FU) == (GIMBAL_PITCH_MOTOR_ID & 0x0FU)) //DM4310 pitch（含 Master ID 兜底）
   {
-      DM6006Motor_ParaHandle(&DM6006, adata);
+      g_can2_pitch_rx_id = stdid;
+      DM4310_PitchParaHandle(&DM4310_Pitch, adata);
       return;
   }
 }   

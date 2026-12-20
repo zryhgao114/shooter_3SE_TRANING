@@ -61,7 +61,7 @@ HAL_StatusTypeDef HAL_FDCAN_AddMessageToTxFifoQ(
 {
     assert(can != NULL && header->DataLength == 8U);
     ++tx_count;
-    if (header->Identifier == 0x001U && data[0] == 0xFFU && data[7] == 0xFCU)
+    if (header->Identifier == 0x06U && data[0] == 0xFFU && data[7] == 0xFCU)
         ++pitch_enabled;
     return HAL_OK;
 }

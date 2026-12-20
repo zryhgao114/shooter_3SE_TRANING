@@ -155,9 +155,10 @@ static uint16_t f2u(float x, float mn, float mx, unsigned bits)
     return (uint16_t)((x - mn) * ((float)((1U << bits) - 1U)) / (mx - mn));
 }
 
-static void dm_fb(uint8_t id_nibble, float pos, float vel, uint8_t out[8])
+/* DM4310 MIT feedback: 16-bit position uses the motor's symmetric +/-PMAX. */
+static void dm_fb(uint8_t id_nibble, float p_max, float pos, float vel, uint8_t out[8])
 {
-    const uint16_t p = f2u(pos, -12.5f, 12.5f, 16);
+    const uint16_t p = f2u(pos, -p_max, p_max, 16);
     const uint16_t v = f2u(vel, -30.0f, 30.0f, 12);
     memset(out, 0, 8);
     out[0] = (uint8_t)id_nibble;
@@ -195,9 +196,10 @@ int main(void)
     assert(CAN_Instance[1].can == &hfdcan2 && CAN_Instance[1].rx_fifo == FDCAN_RX_FIFO1);
     assert(CAN_Instance[0].tx_queue != CAN_Instance[1].tx_queue);
 
-    /* filter table: CAN1 -> pitch 0x11 + friction 0x200/mask 0x700 in FIFO0 */
+    /* topology: CAN1 = yaw 0x17 + friction 0x200/mask 0x700 (FIFO0)
+     *           CAN2 = pitch 0x16 + dial 0x18 (FIFO1) */
     assert(filter_n == 4);
-    int f_pitch = -1, f_fric = -1, f_yaw = -1, f_dial = -1;
+    int f_yaw = -1, f_fric = -1, f_pitch = -1, f_dial = -1;
     for (int i = 0; i < filter_n; ++i)
     {
         const FilterRec *r = &filters[i];
@@ -205,41 +207,46 @@ int main(void)
         if (r->h == &hfdcan1)
         {
             assert(r->f.FilterConfig == FDCAN_FILTER_TO_RXFIFO0);
-            if (r->f.FilterID1 == GIMBAL_PITCH_FEEDBACK_ID) f_pitch = i;
+            if (r->f.FilterID1 == GIMBAL_YAW_FEEDBACK_ID) f_yaw = i;
             if (r->f.FilterID1 == SHOOTER_FRIC_TX_ID) f_fric = i;
         }
         else
         {
             assert(r->h == &hfdcan2);
             assert(r->f.FilterConfig == FDCAN_FILTER_TO_RXFIFO1);
-            if (r->f.FilterID1 == GIMBAL_YAW_FEEDBACK_ID) f_yaw = i;
+            if (r->f.FilterID1 == GIMBAL_PITCH_FEEDBACK_ID) f_pitch = i;
             if (r->f.FilterID1 == DIAL_FEEDBACK_ID) f_dial = i;
         }
     }
-    assert(f_pitch >= 0 && f_fric >= 0 && f_yaw >= 0 && f_dial >= 0);
-    assert(filters[f_pitch].f.FilterID2 == 0x7FFU);
-    assert(filters[f_fric].f.FilterID2 == (SHOOTER_FRIC_MASK & 0x7FFU));
+    assert(f_yaw >= 0 && f_fric >= 0 && f_pitch >= 0 && f_dial >= 0);
     assert(filters[f_yaw].f.FilterID2 == 0x7FFU);
+    assert(filters[f_fric].f.FilterID2 == (SHOOTER_FRIC_MASK & 0x7FFU));
+    assert(filters[f_pitch].f.FilterID2 == 0x7FFU);
     assert(filters[f_dial].f.FilterID2 == 0x7FFU);
 
-    /* ---------------- RX FIFO0 (CAN1): pitch + 3 friction wheels ---------------- */
     uint8_t frame[8];
-    dm_fb(0x01U, 0.5f, 1.0f, frame);
-    push_rx(&hfdcan1, FDCAN_RX_FIFO0, GIMBAL_PITCH_FEEDBACK_ID, frame);
+
+    /* ---------------- RX FIFO0 (CAN1): yaw + 3 friction wheels ---------------- */
+    memset(frame, 0, sizeof(frame));
+    {
+        const uint16_t p = f2u(0.25f, -12.5f, 12.5f, 16);
+        frame[0] = 0x07U;
+        frame[1] = (uint8_t)(p >> 8);
+        frame[2] = (uint8_t)p;
+    }
+    push_rx(&hfdcan1, FDCAN_RX_FIFO0, GIMBAL_YAW_FEEDBACK_ID, frame);
     HAL_FDCAN_RxFifo0Callback(&hfdcan1, FDCAN_IT_RX_FIFO0_NEW_MESSAGE);
-    assert(DM4310_Pitch.feedback.FrameCounter == 1U);
-    near(DM4310_Pitch.realangle, 0.5f, 0.001f);
-    near(DM4310_Pitch.realrotationrate, 1.0f, 0.02f);
+    assert(DM6006.feedback.FrameCounter == 1U);
+    near(DM6006.realangle, 0.25f, 0.001f);
 
     /* noise flag only (no NEW_MESSAGE bit) must be ignored */
-    dm_fb(0x01U, 0.9f, 0.0f, frame);
-    push_rx(&hfdcan1, FDCAN_RX_FIFO0, GIMBAL_PITCH_FEEDBACK_ID, frame);
+    push_rx(&hfdcan1, FDCAN_RX_FIFO0, GIMBAL_YAW_FEEDBACK_ID, frame);
     HAL_FDCAN_RxFifo0Callback(&hfdcan1, 0U);
-    assert(DM4310_Pitch.feedback.FrameCounter == 1U);
+    assert(DM6006.feedback.FrameCounter == 1U);
 
     /* callback bound to hfdcan2 must not consume hfdcan1 frames */
     HAL_FDCAN_RxFifo0Callback(&hfdcan2, FDCAN_IT_RX_FIFO0_NEW_MESSAGE);
-    assert(DM4310_Pitch.feedback.FrameCounter == 1U && rxq_n == 1);
+    assert(DM6006.feedback.FrameCounter == 1U && rxq_n == 1);
 
     /* friction feedback 0x201..0x203 -> DJI3508[0..2] */
     for (int i = 0; i < 3; ++i)
@@ -257,73 +264,92 @@ int main(void)
         const float expect = (float)(1000 * (i + 1)) / 60.0f * 2.0f * 3.1415926535f / 19.0f;
         near(DJI3508[i].realrotationrate, expect, 0.02f);
     }
-    /* the previously queued pitch frame (0.9 rad) is drained in the same FIFO pass */
-    assert(DM4310_Pitch.feedback.FrameCounter == 2U);
-    near(DM4310_Pitch.realangle, 0.9f, 0.001f);
+    assert(rxq_n == 0);
+
     /* out-of-range friction ids must not be dispatched by the handler */
     Can1Received_infoHandle(SHOOTER_FRIC_TX_ID, frame);          /* 0x200 */
     Can1Received_infoHandle(SHOOTER_FRIC_TX_ID + 4U, frame);     /* 0x204 */
     assert(DJI3508[0].feedback.FrameCounter == 1U);
 
-    /* ---------------- RX FIFO1 (CAN2): yaw + dial ---------------- */
-    memset(frame, 0, 8);
-    {
-        const uint16_t p = f2u(0.25f, -12.5f, 12.5f, 16);
-        frame[0] = 0x07U;
-        frame[1] = (uint8_t)(p >> 8);
-        frame[2] = (uint8_t)p;
-    }
-    push_rx(&hfdcan2, FDCAN_RX_FIFO1, GIMBAL_YAW_FEEDBACK_ID, frame);
-    dm_fb(0x08U, -0.4f, 0.0f, frame);
+    /* pitch frames are no longer accepted on CAN1 after the rewire */
+    dm_fb((uint8_t)(GIMBAL_PITCH_MOTOR_ID & 0x0FU), PITCH_DM_P_MAX, 0.5f, 1.0f, frame);
+    Can1Received_infoHandle(GIMBAL_PITCH_FEEDBACK_ID, frame);
+    assert(DM4310_Pitch.feedback.FrameCounter == 0U);
+
+    /* ---------------- RX FIFO1 (CAN2): pitch + dial ---------------- */
+    dm_fb((uint8_t)(GIMBAL_PITCH_MOTOR_ID & 0x0FU), PITCH_DM_P_MAX, 0.5f, 1.0f, frame);
+    push_rx(&hfdcan2, FDCAN_RX_FIFO1, GIMBAL_PITCH_FEEDBACK_ID, frame);
+    dm_fb((uint8_t)(DIAL_MOTOR_ID & 0x0FU), DIAL_P_MAX, -0.4f, 0.0f, frame);
     push_rx(&hfdcan2, FDCAN_RX_FIFO1, DIAL_FEEDBACK_ID, frame);
     HAL_FDCAN_RxFifo1Callback(&hfdcan1, FDCAN_IT_RX_FIFO1_NEW_MESSAGE);  /* wrong controller */
     assert(rxq_n == 2);
     HAL_FDCAN_RxFifo1Callback(&hfdcan2, FDCAN_IT_RX_FIFO1_NEW_MESSAGE);
-    assert(DM6006.feedback.FrameCounter == 1U);
-    near(DM6006.realangle, 0.25f, 0.001f);
+    assert(rxq_n == 0);
+    assert(DM4310_Pitch.feedback.FrameCounter == 1U);
+    near(DM4310_Pitch.realangle, 0.5f, 0.001f);
+    near(DM4310_Pitch.realrotationrate, 1.0f, 0.02f);
     assert(DM4310.feedback.FrameCounter == 1U);
-    near(DM4310.realangle, -0.4f, 0.001f);
+    /* PMAX=106.814 时 16 位反馈量化步长约 0.00326rad；DIAL_DIRECTION=-1 时机构坐标取反 */
+    near(DM4310.realangle, 0.4f, 0.007f);
 
     /* id from the other bus must not be routed */
-    dm_fb(0x08U, 0.7f, 0.0f, frame);
+    dm_fb((uint8_t)(DIAL_MOTOR_ID & 0x0FU), DIAL_P_MAX, 0.7f, 0.0f, frame);
     Can1Received_infoHandle(DIAL_FEEDBACK_ID, frame);
     assert(DM4310.feedback.FrameCounter == 1U);
-    dm_fb(0x01U, 0.7f, 0.0f, frame);
+    dm_fb(0x07U, 12.5f, 0.7f, 0.0f, frame);
+    Can2Received_infoHandle(GIMBAL_YAW_FEEDBACK_ID, frame);
+    assert(DM6006.feedback.FrameCounter == 2U); /* second frame was queued behind friction */
+
+    /* dispatch relies on the exact feedback CAN ID; data[0] ID nibble is not re-checked */
+    dm_fb(0x02U, PITCH_DM_P_MAX, 0.7f, 0.0f, frame);
+    Can2Received_infoHandle(GIMBAL_PITCH_FEEDBACK_ID, frame);
+    assert(DM4310_Pitch.feedback.FrameCounter == 2U);
+    dm_fb(0x02U, DIAL_P_MAX, 0.7f, 0.0f, frame);
+    Can2Received_infoHandle(DIAL_FEEDBACK_ID, frame);
+    assert(DM4310.feedback.FrameCounter == 2U);
+
+    /* Master ID 不是 0x16 时兜底：反馈字节低 4 位是电机 ID(6) 的未知 ID 认领为 pitch */
     {
-        const uint32_t fc = DM4310_Pitch.feedback.FrameCounter;
-        Can2Received_infoHandle(GIMBAL_PITCH_FEEDBACK_ID, frame);
-        assert(DM4310_Pitch.feedback.FrameCounter == fc);
+        const uint32_t pc = DM4310_Pitch.feedback.FrameCounter;
+        dm_fb(0x06U, PITCH_DM_P_MAX, 0.8f, 0.0f, frame);
+        Can2Received_infoHandle(0x26U, frame);
+        assert(DM4310_Pitch.feedback.FrameCounter == pc + 1U);
+        assert(g_can2_pitch_rx_id == 0x26U);
+        near(DM4310_Pitch.realangle, 0.8f, 0.001f);
+        dm_fb(0x02U, PITCH_DM_P_MAX, 0.9f, 0.0f, frame);
+        Can2Received_infoHandle(0x27U, frame);
+        assert(DM4310_Pitch.feedback.FrameCounter == pc + 1U);
     }
 
     const uint32_t pitch_count = DM4310_Pitch.feedback.FrameCounter;
     const uint32_t dial_count = DM4310.feedback.FrameCounter;
     for (uint32_t length = 0U; length < 8U; ++length)
     {
-        dm_fb(0x01U, 0.2f, 0.0f, frame);
-        push_rx(&hfdcan1, FDCAN_RX_FIFO0, GIMBAL_PITCH_FEEDBACK_ID, frame);
+        dm_fb((uint8_t)(GIMBAL_PITCH_MOTOR_ID & 0x0FU), PITCH_DM_P_MAX, 0.2f, 0.0f, frame);
+        push_rx(&hfdcan2, FDCAN_RX_FIFO1, GIMBAL_PITCH_FEEDBACK_ID, frame);
         rxq[rxq_n - 1].length = length;
-        dm_fb(0x08U, 0.2f, 0.0f, frame);
+        dm_fb((uint8_t)(DIAL_MOTOR_ID & 0x0FU), DIAL_P_MAX, 0.2f, 0.0f, frame);
         push_rx(&hfdcan2, FDCAN_RX_FIFO1, DIAL_FEEDBACK_ID, frame);
         rxq[rxq_n - 1].length = length;
     }
-    push_rx(&hfdcan1, FDCAN_RX_FIFO0, GIMBAL_PITCH_FEEDBACK_ID, frame);
+    dm_fb((uint8_t)(GIMBAL_PITCH_MOTOR_ID & 0x0FU), PITCH_DM_P_MAX, 0.2f, 0.0f, frame);
+    push_rx(&hfdcan2, FDCAN_RX_FIFO1, GIMBAL_PITCH_FEEDBACK_ID, frame);
     rxq[rxq_n - 1].type = FDCAN_REMOTE_FRAME;
+    dm_fb((uint8_t)(DIAL_MOTOR_ID & 0x0FU), DIAL_P_MAX, 0.2f, 0.0f, frame);
     push_rx(&hfdcan2, FDCAN_RX_FIFO1, DIAL_FEEDBACK_ID, frame);
     rxq[rxq_n - 1].type = FDCAN_REMOTE_FRAME;
-    HAL_FDCAN_RxFifo0Callback(&hfdcan1, FDCAN_IT_RX_FIFO0_NEW_MESSAGE);
     HAL_FDCAN_RxFifo1Callback(&hfdcan2, FDCAN_IT_RX_FIFO1_NEW_MESSAGE);
     assert(DM4310_Pitch.feedback.FrameCounter == pitch_count);
     assert(DM4310.feedback.FrameCounter == dial_count);
 
-    dm_fb(0x01U, 0.2f, 0.0f, frame);
-    push_rx(&hfdcan1, FDCAN_RX_FIFO0, GIMBAL_PITCH_FEEDBACK_ID, frame);
-    dm_fb(0x08U, 0.2f, 0.0f, frame);
+    dm_fb((uint8_t)(GIMBAL_PITCH_MOTOR_ID & 0x0FU), PITCH_DM_P_MAX, 0.2f, 0.0f, frame);
+    push_rx(&hfdcan2, FDCAN_RX_FIFO1, GIMBAL_PITCH_FEEDBACK_ID, frame);
+    dm_fb((uint8_t)(DIAL_MOTOR_ID & 0x0FU), DIAL_P_MAX, 0.2f, 0.0f, frame);
     push_rx(&hfdcan2, FDCAN_RX_FIFO1, DIAL_FEEDBACK_ID, frame);
-    HAL_FDCAN_RxFifo0Callback(&hfdcan1, FDCAN_IT_RX_FIFO0_NEW_MESSAGE);
     HAL_FDCAN_RxFifo1Callback(&hfdcan2, FDCAN_IT_RX_FIFO1_NEW_MESSAGE);
     assert(DM4310_Pitch.feedback.FrameCounter == pitch_count + 1U);
     assert(DM4310.feedback.FrameCounter == dial_count + 1U);
 
-    printf("PASS: CAN topology/dispatch and rejection of short/remote feedback\n");
+    printf("PASS: CAN topology/dispatch, pitch MIT + dial POS_VEL ids, short/remote rejection\n");
     return 0;
 }

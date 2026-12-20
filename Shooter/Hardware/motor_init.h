@@ -51,7 +51,8 @@ typedef enum
     MODE_TORQUE,        //力矩
     MODE_SPEED,         //速度
     MODE_ANGLE,         //位置
-    MODE_MIT            //达妙 MIT 协议
+    MODE_MIT,           //达妙 MIT 协议
+    MODE_POS_VEL        //达妙位置速度协议（float P_des + float V_des）
 } motor_control_mode;
 
 typedef struct 
@@ -97,5 +98,12 @@ extern motor_t DM4310;
 extern motor_t DM4310_Pitch;
 
 void MotorInit(void);
+/*
+ * 把电机结构体里的运行期数据清零（反馈、角度、目标、输出、保护位、PID 状态），
+ * 保留 type/id/CAN_id/dir/mode/减速比/PID 指针等配置。
+ * 反馈 FrameCounter==0（上电未收到帧 / 掉线后重新上电）时调用，避免沿用
+ * 电机断电前的旧角度/旧目标。
+ */
+void Motor_ResetRuntime(motor_t *mot);
 
 #endif

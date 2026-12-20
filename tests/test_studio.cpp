@@ -25,7 +25,7 @@ volatile float g_data_collect_input;
 volatile uint32_t g_data_collect_elapsed_ms;
 volatile uint32_t g_data_collect_tx_errors;
 CAN_Instance_t CAN_Instance[CAN_COUNT];
-UART_HandleTypeDef huart1;
+UART_HandleTypeDef huart10;
 DWT_Type test_dwt;
 CoreDebug_Type test_coredebug;
 uint32_t SystemCoreClock = 480000000U;
@@ -60,7 +60,7 @@ BaseType_t xQueueSend(QueueHandle_t q, const void *p, TickType_t wait)
 }
 int HAL_UART_Receive_IT(UART_HandleTypeDef *uart, uint8_t *data, uint16_t len)
 {
-    assert(uart == &huart1 && len == 1);
+    assert(uart == &huart10 && len == 1);
     rx_byte = data;
     uart->RxState = HAL_UART_STATE_BUSY;
     return HAL_OK;
@@ -68,7 +68,7 @@ int HAL_UART_Receive_IT(UART_HandleTypeDef *uart, uint8_t *data, uint16_t len)
 int HAL_UART_Transmit(UART_HandleTypeDef *uart, uint8_t *data, uint16_t len, uint32_t timeout)
 {
     (void)timeout;
-    assert(uart == &huart1 && data != nullptr);
+    assert(uart == &huart10 && data != nullptr);
     tx_bytes.insert(tx_bytes.end(), data, data + len);
     return HAL_OK;
 }
@@ -141,8 +141,8 @@ static void rx(const std::vector<uint8_t> &bytes)
     {
         assert(rx_byte);
         *rx_byte = byte;
-        huart1.RxState = HAL_UART_STATE_READY;
-        HAL_UART_RxCpltCallback(&huart1);
+        huart10.RxState = HAL_UART_STATE_READY;
+        HAL_UART_RxCpltCallback(&huart10);
     }
 }
 

@@ -18,14 +18,18 @@
 - **驱动层**：DJI3508 / DM6006 / DM4310（拨盘） / DM4310_Pitch（云台 pitch）只负责“给定目标 → 计算输出 → 打包 CAN 帧”。
 - **调试层**：`RM_StudioTask` 通过 UART1 提供参数调节和 Watch 采样；`Data_Collect` 用于直接发 CAN 帧的开环激励。
 
-两路 CAN 的职责（新发射架接线，FDCAN3 不再使用）：
+两路 CAN 的职责（12.20 新发射架接线，FDCAN3 不再使用）：
 
 | 总线 | 索引 | 电机 | 作用 |
 |---|---|---|---|
-| FDCAN1 | 0 | DM4310（0x01 / 反馈 0x11） | 云台 pitch |
+| FDCAN1 | 0 | DM6006（0x07 / 反馈 0x17） | 云台 yaw |
 | FDCAN1 | 0 | DJI3508 ×3（0x200 / 反馈 0x201~0x203） | 摩擦轮 |
-| FDCAN2 | 1 | DM6006（0x07 / 反馈 0x017） | 云台 yaw |
-| FDCAN2 | 1 | DM4310（0x108 / 反馈 0x018） | 拨盘 |
+| FDCAN2 | 1 | DM4310 Pitch（控制帧 0x06 / 反馈 0x16） | 云台 pitch |
+| FDCAN2 | 1 | DM4310 Dial（控制帧 0x108 / 反馈 0x18） | 拨盘 |
+
+> 两个 DM4310 的模式不同：**Pitch 是 MIT 模式**（调试助手 CAN ID = 0x06，Master ID = 0x16，控制/使能帧 ID = 0x06，MIT 位域帧）；
+> **拨盘是位置速度模式**（调试助手 CAN ID = 0x08，Master ID = 0x18，控制/使能帧地址 = 0x100 + 0x08 = 0x108，负载是 `float P_des + float V_des`）。
+> 两者反馈帧都是统一的 MIT 位域格式。
 
 
 ---
@@ -50,8 +54,8 @@ Shooter/
 ├─ Hardware/
 │  ├─ CAN/                     # FDCAN 初始化、过滤器、发送队列、接收分发
 │  ├─ DJI3508/                 # 摩擦轮速度环
-│  ├─ DM6006/                  # 云台 yaw，MIT 协议，CAN2
-│  ├─ DM4310/                  # 拨盘 DM4310.c + 云台 pitch DM4310_pitch.c，MIT 协议，CAN2/CAN1
+│  ├─ DM6006/                  # 云台 yaw，MIT 协议，CAN1
+│  ├─ DM4310/                  # 拨盘 DM4310.c（CAN2，位置速度模式）+ 云台 pitch DM4310_pitch.c（CAN2，MIT）
 │  ├─ MG6012-i8/               # 旧 pitch 驱动，已不参与编译
 │  ├─ Remote_Control/          # DR16 解码、解锁、双上保护、掉线
 │  ├─ motor_init.c/.h          # 电机结构体与统一初始化
@@ -138,7 +142,7 @@ vTaskDelete(NULL);
 | `DecisionTask` | 4 | 256 | 1 ms | 4 个电机 `*_Judge()` → `StateUpdate()` |
 | `RemoteTask` | 4 | 256 | 10 ms | `Remote_Update()`：掉线、解锁、双上保护 |
 | `GymbaTask` | 4 | 512 | 1 ms | 按 `rc_state` 调 `Gymba_Rough/Fine/Release`，再 `Gymba_Run()` |
-| `ShootTask` | 4 | 512 | 1 ms | 按 `rc_state + shoot_state` 调 `Shoot_Ready/Push/Block`，再 `Shoot_Run()` |
+| `ShootTask` | 4 | 512 | 1 ms | 按 `rc_state + shoot_state` 调 `Shoot_Ready/Push/Load/Block`，再 `Shoot_Run()` |
 | `RM_StudioTask` | 3 | 512 | 1 ms | `RM_StudioNowUs()`, `RM_Process()`, UART1 RX 轮询 |
 | `UARTTransmit` | — | 256 | — | 当前**未创建**，预留 |
 
@@ -202,7 +206,7 @@ DR16 (UART5) ───▶│ Remote_Control               │
 ```text
 FDCAN RX IRQ
   → HAL_FDCAN_RxFifo0/1Callback（CAN1→FIFO0、CAN2→FIFO1）
-  → Can1Received_infoHandle（pitch + 摩擦轮）/ Can2Received_infoHandle（yaw + 拨盘）
+→ Can1Received_infoHandle（yaw + 摩擦轮）/ Can2Received_infoHandle（pitch + 拨盘）
   → DM4310_PitchParaHandle / DJI3508Motor_ParaHandle
     / DM6006Motor_ParaHandle / DM4310Motor_ParaHandle
   → motor_t.feedback / realangle / realrotationrate
@@ -225,18 +229,18 @@ FDCAN RX IRQ
 | s2 中档(2) | `ROUGH` | `STOP` | 云台 ROUGH 角度步长 |
 | s2 下档(3) + s1 中档(2) | `FINE` | `READY` | 云台 FINE 角度步长 + 摩擦轮 2000 rpm |
 | s2 下档(3) + s1 下档(3) | `FINE` | `PUSH` | 云台 FINE 角度步长 + 摩擦轮 5000 rpm |
-| s2 下档(3) + s1 上档(1) | `FINE` | `STOP` | 云台 FINE 角度步长，发射停止 |
+| s2 下档(3) + s1 上档(1) | `FINE` | `LOAD` | 云台 FINE 角度步长，摩擦轮释放，拨盘低速向上推弹固定时间 |
 | s2 上档(1)（default） | `LOCKED` | `STOP` | 全部 0 |
 
 - `armed`：右拨 s2 在中档(2)或下档(3) 一次置 1；中档=ROUGH、下档=FINE，上档=LOCKED。
-- 左拨 s1：上档(1)=STOP，中档(2)=READY，下档(3)=PUSH。
+- 左拨 s1（仅 S2 下档=FINE 时）：上档(1)=LOAD，中档(2)=READY，下档(3)=PUSH。
 - 双上保护：s1、s2 同时在上档(1) 时 `protect=1`、`armed=0`。
 - DR16 原始帧里 s1=右拨、s2=左拨，原始开关值是 1上/3中/2下；`RemoteDecode` 先归一化为 1上/2中/3下，再交换为逻辑 s1=左拨、s2=右拨。
 
 要点：
 
 - `State_ForceStop()` 会把 `shoot_state`、`shoot_speed`、云台角度步长全部清零；这样 `ShootTask` 不会在 PROTECT/LOCKED 时继续按旧的 READY/PUSH 运行。
-- `ShootTask` 还有第二道保险：只有 `state.rc_state == FINE` 才允许 READY/PUSH，否则一律 `Shoot_Block()`。
+- `ShootTask` 还有第二道保险：只有 `state.rc_state == FINE` 才允许 READY/PUSH/LOAD，否则一律 `Shoot_Block()`。
 - `Protect_Judge()` 把“遥控双上保护”和“四个电机 protect”做逻辑或，写回 `now.protect`。
 
 ### 6.2 云台 yaw：`GymbaState`
@@ -259,7 +263,7 @@ yaw 内部状态：
 
 ### 6.3 云台 pitch：双层保护
 
-1. **命令侧 clamp**：`[-15.0°, +37.5°]`（`system.h` 可调）；
+1. **命令侧 clamp**：`[0.0°, +20.0°]`（`system.h` 可调，12.20 已收紧）；
 2. **反馈侧跳闸**：实测角超过限位外侧 2° → `pitch_trip`，立即 `DM4310_PitchRelease()`；回到精确限位内才解除。
 
 Pitch 不执行软件或 CAN 标零：`realangle = 协议位置 × dir`，目标角和限位使用同一坐标系。本硬件测试默认上电位置就是协议 0 点，不增加首帧偏移或新的发射逻辑。测试流程见 [TEST_FLOW.md](TEST_FLOW.md)。
@@ -270,14 +274,17 @@ Pitch 不执行软件或 CAN 标零：`realangle = 协议位置 × dir`，目标
 
 | 状态 | 摩擦轮 | 拨盘 |
 |---|---|---|
-| `READY` | 慢速待机，默认 2000 rpm | 保持位置 |
-| `PUSH` | 按 20 rad/s² 斜坡加速到 5000 rpm | 到速 95% 且上一格到位才拨 |
+| `READY` | 慢速待机，默认 2000 rpm | 释放（零力矩，不保持也不步进） |
+| `PUSH` | 按 20 rad/s² 斜坡加速到 5000 rpm | 一个周期=大角度+小角度：大角度到位后停 `SHOOT_STIR_GAP_MS`(1s)，小角度到位后停 `SHOOT_STIR_CYCLE_GAP_MS`(3s)，再下一周期 |
+| `LOAD` | 摩擦轮释放 | 拨盘缓慢匀速向上推，速度 `SHOOT_LOAD_SPEED_RAD_S`(默认 0.5rad/s)，时长 `SHOOT_LOAD_PUSH_TIME_MS`(默认 2000ms)，到时间停止递增并保持最终目标 |
 | `STOP/BLOCK` | 释放 | 释放 |
 
-- PUSH 的拨弹条件：`mode==PUSH`、摩擦轮实际转速 ≥ 95% 目标、上一格误差 < 0.25 rad；
-- 每拨一格 `targetangle += 60°`；
-- 方向自检：目标为正、实测持续为负 100 ms → `dir_fault_mask`，停轮；进入 STOP/BLOCK 的那一拍清故障位；
-- 拨盘“到位”判断使用 `ShootWrapPi()` 回绕，避免累计多圈后 `target - real` 超过 π 导致永久不满足。
+- 拨盘只在 `mode==PUSH/LOAD` 才调用位置速度控制；READY/STOP/BLOCK 一律 `DM4310Release()`；
+- PUSH 的拨弹条件：`mode==PUSH`、拨盘反馈有效、上一格误差 < 0.25 rad；
+  `Shooter_state.c` 的 `FIRE_REQUIRES_FRIC_READY` 默认 0（按当前需求不等三轮到速），带弹测试建议改回 1，此时还要求三轮实际转速 ≥ 95% 目标；
+- 每拨一格 `targetangle +=` 大/小角度交替：`SHOOT_STIR_STEP_LARGE_DEG` / `SHOOT_STIR_STEP_SMALL_DEG`（`system.h`），第一格从大角度开始；大/小之间停 `SHOOT_STIR_GAP_MS`(1000ms)，一个周期(大+小)后停 `SHOOT_STIR_CYCLE_GAP_MS`(3000ms)；位置速度模式单次 P_des 增量不能超过 π，所以大步距会自动拆成 ≤`SHOOT_STIR_SUBSTEP_MAX_DEG`(120°) 的子步连续走完，走完一整格才切换下一格大小或进入停顿；
+- 不再用反馈符号自动置 `dir_fault_mask` 并切轮；三轮换向按每个轮子自己的 `dir` 处理（见 `DJI3508.h` 的 `SHOOTER_FRIC_DIR_1/2/3`）；
+- 拨盘目标角、位置误差和“到位”判断统一使用 `DM4310WrapPosition()`，按电机实际 PMAX 量程 ±106.814rad（整个量程 2×106.814rad）回绕：`x > +106.814` 时 `x -= 2×106.814`，`x < -106.814` 时 `x += 2×106.814`；
 
 ### 6.5 遥控器拨杆速查（左 S1 / 右 S2）
 
@@ -289,7 +296,7 @@ Pitch 不执行软件或 CAN 标零：`realangle = 协议位置 × dir`，目标
 |---|---|---|---|
 | **S2 上(1)** | `PROTECT`（双上保护），全部零输出 | `LOCKED`，全部零输出 | `LOCKED`，全部零输出 |
 | **S2 中(2)** | `ROUGH` + `STOP` | `ROUGH` + `STOP` | `ROUGH` + `STOP` |
-| **S2 下(3)** | `FINE` + `STOP` | `FINE` + `READY` | `FINE` + `PUSH` |
+| **S2 下(3)** | `FINE` + `LOAD` | `FINE` + `READY` | `FINE` + `PUSH` |
 
 - 云台：`ROUGH` 每个 1ms 角度步长 yaw 0.004 rad、pitch 0.002 rad；`FINE` yaw 0.002 rad、pitch 0.001 rad（`system.h`）；满杆前馈默认 yaw 1.0/0.5 N*m、pitch 0.5/0.2 N*m。
 - 摇杆：yaw 使用 `rc.rc.ch2`，pitch 使用 `rc.rc.ch1`；`ch0/ch3` 当前未使用；死区 10、满行程 660。
@@ -299,7 +306,7 @@ Pitch 不执行软件或 CAN 标零：`realangle = 协议位置 × dir`，目标
 - 掉线 100 ms：`online=0`、`armed=0`，拨杆值清回中档，状态回 `LOCKED`。
 - 任一电机 `protect`（DJI3508 / DM4310 拨盘 / DM6006 / DM4310_Pitch）也会把 `now.protect` 置 1，整体走 `PROTECT`。
 
-推荐上电顺序：S1 上、S2 上（保持双上保护）→ 主控上电 → S2 拨中解锁（`ROUGH`）→ 需要发射时 S2 拨下（`FINE`），再用 S1 选 STOP / READY / PUSH。
+推荐上电顺序：S1 上、S2 上（保持双上保护）→ 主控上电 → S2 拨中解锁（`ROUGH`）→ 需要发射时 S2 拨下（`FINE`），再用 S1 选 LOAD / READY / PUSH。
 
 ---
 
@@ -318,11 +325,13 @@ targetrotationrate (rad/s，输出轴)
 ```
 
 - 反馈：0x201 / 0x202 / 0x203，机械角 0~8192、转子 rpm；
-- 换算：`realrotationrate = rpm/60*2π/减速比*dir`；
+- 换算：`realrotationrate = rpm/60*2π/减速比`（保持 C620 原始符号）；
+- 三轮方向统一为 `FORWARD`（`SHOOTER_FRIC_DIR_1/2/3`）；去掉反馈侧的 dir 后，实机三轮的 C620 原始转速与输出电流同号（正电流→正反馈转速），因此**反馈保持 C620 原始符号，只在输出电流上乘 dir**；
+- `DJI3508Send()` 打包负电流时必须先 `(int16_t)out` 再从 `float` 转 `uint16_t` 取补码；直接 `(uint16_t)负float` 在 ArmClang 会生成 `VCVT.U32.F32` 把负数饱和成 0，ESC 实际收到的是 0 电流；
 - 无使能帧；`DJI3508Release()` 清 PID、零电流；
 - `DJI3508_Judge()`：电流大 + 转速低 150 ms → `protect=1`。
 
-### 7.2 DM6006（云台 yaw，CAN2）
+### 7.2 DM6006（云台 yaw，CAN1）
 
 ```text
 targetangle
@@ -331,10 +340,10 @@ targetangle
   → 速度 PID（含 yaw 前馈与 D 滤波）
   → target_torque
   → MIT 帧（p=pos, v=0, kp=0, kd=0, t=torque）
-  → 0x07
+  → 0x07（CAN1）
 ```
 
-- 反馈：0x017；位置/速度/力矩 MIT 解码；
+- 反馈：0x17；位置/速度/力矩 MIT 解码；
 - `DM6006Enable()`：`0xFF×7 + 0xFC`，上电 / 每 500 ms 补发；
 - `DM6006Release()`：目标锚回实测，MIT 帧零力矩；
 - `DM6006_Judge()`：超速 50 ms 或堵转 250 ms → `protect=1`。
@@ -342,19 +351,24 @@ targetangle
 ### 7.3 DM4310（拨盘，CAN2）
 
 ```text
-targetangle（每发 +60°）
+targetangle（大角度 / 小角度交替）
   → 位置 PID
-  → 速度 PID
-  → MIT 力矩帧
-  → 0x108
+  → V_des 速度限制
+  → 位置速度帧（float P_des + float V_des）
+  → 0x108（0x100 + 配置的 CAN ID 0x08）
 ```
 
-- 反馈：0x018；
-- `DM4310Enable()` / `DM4310Release()` 与 DM6006 类似；
-- `DM4310_Judge()`：超速 / 堵转 → `protect=1`；
-- 注意：`0x108` 与 `0x018` 必须和电机上位机里的 CAN ID / Master ID 配置一致。
+- 位置速度模式下电机内部位置环负责到位，`DM4310Control()` 发 `P_des` 和 `V_des`；外部速度环/力矩只保留作 `out` 调试量；
+- 反馈：0x18；
+- `DIAL_DIRECTION = -1`：实机拨盘方向反了，目标/反馈坐标整体取反后，正目标角对应向上的拨弹方向；
+- 反馈位置按电机上位机实际 `PMAX = 106.814rad`（=17圈）解码：`DIAL_P_MIN/MAX = ∓106.814`（此前误按 ±12.5 解码，电机已转 1.185rad 时 `realangle` 只显示约 0.138，导致永远不满足到位条件、只拨一下）；`realangle` 超过 +106.814 后会跳回 -106.814，所以每次 `targetangle +=` 后以及 `DM4310Control` 的 `pos_target` 都用 `DM4310WrapPosition()` 折回 `[-106.814, +106.814]`；
+- `DM4310Enable()` 发 `0xFF×7 + 0xFC` 到 0x108；`DM4310Release()` 在位置速度模式没有零力矩帧，改发失能帧 `0xFF×7 + 0xFD`；
+- 只有 PUSH/LOAD 才使能拨盘；READY/STOP/BLOCK 持续发失能帧，所以上电不会自己转；
+- `DM4310_Judge()`：只保留实际转速超限（≥30 rad/s 持续 50 ms）的疯转保护；不再用外部误差/虚拟力矩判堵转，避免起步阶段反复误进 PROTECT；
+- **PROTECT 状态紧急制动**：`Shoot_Run()` 在 `state.rc_state == PROTECT` 时逐轮检测转速。|速度| > `SHOOT_FRIC_PROTECT_START_RAD_S`(0.50 rad/s) 投入制动，制动电流 = min(|速度|×`SHOOT_FRIC_PROTECT_BRAKE_KP`(2000)，`SHOOT_FRIC_PROTECT_BRAKE_CURRENT_MAX`(16000))：高速段满幅，低速段按速度线性收回；降到 ≤`SHOOT_FRIC_PROTECT_STOP_RAD_S`(0.20 rad/s) 退出制动。带 START/STOP 回差是为了避免零速附近反复满幅反接造成静止颤动；
+- 注意：电机上位机 Control Mode 必须为位置速度模式，CAN ID = `0x08`、Master ID = `0x18`。
 
-### 7.4 DM4310_Pitch（云台 pitch，CAN1）
+### 7.4 DM4310_Pitch（云台 pitch，CAN2）
 
 ```text
 targetangle（电机协议位置 × dir 坐标）
@@ -363,16 +377,16 @@ targetangle（电机协议位置 × dir 坐标）
   → 速度 PID（含 pitch 前馈与 D 滤波）
   → target_torque（N*m，限幅 GIMBAL_PITCH_SPEED_OUT_MAX）
   → MIT 帧（p=pos, v=speed, kp=0, kd=0, t=torque）
-  → 0x01
+  → 0x06（MIT 帧 ID = 配置的 CAN ID；不是位置速度 float 帧）
 ```
 
-- 与拨盘 DM4310 同协议，控制结构沿用 main 12.16 的 MG6012 pitch（位置环 + 速度环 + 前馈），未使用 ADRC；
-- 反馈：0x11，标准帧；MIT 解码位置/速度/力矩，`realangle = 协议位置 × dir`；
-- `DM4310_PitchEnable()`：`0xFF×7 + 0xFC`，上电与每 500 ms 补发（与 yaw 同一节拍）；
-- `DM4310_PitchRelease()`：PID 复位、目标锚回实测、MIT 零力矩帧；
+- Pitch 是 MIT 模式（与拨盘的位置速度模式不同），位置环 + 速度环 + 前馈都在本工程里闭环；
+- 反馈：0x16，标准帧；MIT 解码位置/速度/力矩，`realangle = 协议位置 × dir`；
+- `DM4310_PitchEnable()`：`0xFF×7 + 0xFC` 到 0x06，上电与每 500 ms 补发（MIT 电机可保持使能，Release 时发零力矩帧）；
+- `DM4310_PitchRelease()`：PID 复位、目标锚回实测、发 MIT 零力矩帧（kp=kd=0、t=0）；
 - 不提供运行期标零接口，Release 只对齐目标角，不修改反馈角度坐标；
 - `DM4310_PitchJudge()`：超速 50 ms 或堵转 600 ms → `protect=1`，故障消失 300 ms 自动解除；
-- 注意：`0x01` / `0x11` 必须与 pitch 电机上位机的 CAN ID / Master ID 配置一致。
+- 注意：电机上位机 Control Mode = MIT、CAN ID = `0x06`、Master ID = `0x16`；PMAX 需与代码的 `PITCH_DM_P_MAX`（3.14，位置量程对称 ±3.14）一致。
 
 ### 7.5 保护链
 
@@ -388,6 +402,12 @@ targetangle（电机协议位置 × dir 坐标）
 ```
 
 四个 Judge（DJI3508 / DM4310 拨盘 / DM6006 / DM4310_Pitch）在 `DecisionTask` 中每次 `StateUpdate()` 之前执行，所以保护在一帧内生效。
+
+### 7.5 反馈 FrameCounter 与电机重新上电清零
+
+- `Motor_ResetRuntime()` 只清运行期数据（feedback、real/target angle、real/target speed、out、protect、PID 状态），保留 type/id/CAN_id/dir/mode/减速比/PID 指针等配置；
+- 四个反馈处理函数在入口发现 `mot->feedback.FrameCounter == 0` 时先调用 `Motor_ResetRuntime()`，再 `FrameCounter++` 并解码新一帧；
+- 反馈超时（`SHOOT_FB_TIMEOUT_MS` / `GYMBA_FB_TIMEOUT_MS`）时也清零该电机（含 `feedback.FrameCounter=0`）。这样电机断电重启后，旧角度、旧目标、旧输出和 PID 积分都不会残留；新反馈到来时会以 `FrameCounter=1` 重新初始化，拨盘/Pitch 随后重新锚定当前实测角；
 
 ---
 
@@ -407,10 +427,11 @@ targetangle（电机协议位置 × dir 坐标）
 
 | 总线 | 过滤器 | FIFO | 处理函数 |
 |---|---|---|---|
-| FDCAN1 | `0x11` / `0x200` + mask `0x700` | FIFO0 | `Can1Received_infoHandle` → DM4310_Pitch / DJI3508[0..2] |
-| FDCAN2 | `0x017` / `0x018` | FIFO1 | `Can2Received_infoHandle` → DM6006 / DM4310 |
+| FDCAN1 | `0x17` / `0x200` + mask `0x700` | FIFO0 | `Can1Received_infoHandle` → DM6006 / DJI3508[0..2] |
+| FDCAN2 | `0x16` / `0x18` | FIFO1 | `Can2Received_infoHandle` → DM4310_Pitch / DM4310 拨盘 |
 
 - `Core/Src/fdcan.c` 中 FDCAN1/FDCAN2 的 `StdFiltersNbr` 已从 1 改为 2（每路各两个标准过滤器）；
+- CAN2 非匹配标准帧也放行到 FIFO1：若 Pitch 电机 Master ID 不是 `0x16`，`Can2Received_infoHandle` 会按反馈字节低 4 位（电机 ID=6）认领为 Pitch；最近一次被认领的实际 ID 存在 `g_can2_pitch_rx_id` 便于 Watch 核对（正常情况应为 `0x16`）；
 - FDCAN3 不再启动、不再配置过滤器，`MX_FDCAN3_Init()` 保留仅为兼容 CubeMX 生成代码。
 
 
@@ -491,9 +512,9 @@ dm_mcV610.axf - 0 Error(s), 0 Warning(s)
 1. **`UARTTransmit` 任务未创建**：`uart_transmit.c` 只定义了 3 个队列，`UARTinit()` 也被注释；UART 发送功能目前是预留。
 2. **`Hardware/CBoardIMU/IMU.c`、`Hardware/UART/uart.c` 为空文件**；`BombSupply` 仅有占位实现。使用这些功能前需要补齐。
 3. **`qp/` 未加入工程**：当前固件使用 FreeRTOS，QP/C 只是目录残留。
-4. **DM4310 的 CAN ID**：拨盘 `0x108` / 反馈 `0x018`（CAN2），pitch `0x01` / 反馈 `0x11`（CAN1），需和电机上位机里的 CAN ID / Master ID 对应；如果反馈收不到，先核对这几个值。
-5. **CAN 接线（新发射架）**：CAN1 = pitch DM4310 + 3 个摩擦轮，CAN2 = yaw DM6006 + 拨盘 DM4310；FDCAN3 不使用。
-5. **pitch 限位是保守值**（-15°~+37.5°），首次上机必须实测上下机械挡块后再决定是否收紧。
+4. **DM4310 的 CAN ID / 模式**：Pitch 是 MIT 模式，CAN ID `0x06` / 反馈 Master `0x16`（CAN2，MIT 控制帧 0x06）；拨盘是位置速度模式，CAN ID `0x08` / 反馈 Master `0x18`（CAN2，控制帧 0x108 = 0x100 + 0x08）。
+5. **CAN 接线（新发射架）**：CAN1 = yaw DM6006 + 3 个摩擦轮，CAN2 = pitch DM4310 + 拨盘 DM4310；FDCAN3 不使用。
+6. **pitch 限位**：当前 `system.h` 设为 0°~+20°，首次上机必须实测上下机械挡块后再决定是否调整。
 6. **1 ms 固定 `dt`**：`Gymba_Run` / `Shoot_Run` 里的积分和斜坡都按 1 ms 计算；任务实际周期受调度影响，会有少量抖动。
 7. **遥控快照 10 ms 更新、状态机 1 ms 使用**：同一帧遥控数据会被状态机复用约 10 次，这是正常设计；掉线判定在 `Remote_Update` 里。
 8. **CAN 队列满会丢帧**：`xQueueSend(..., 0)` 不等待；发送频率过高时需要加深队列。
@@ -507,7 +528,7 @@ dm_mcV610.axf - 0 Error(s), 0 Warning(s)
 
 ```text
 DR16 → rc_ctrl → StateUpdate → state
-                                  ├─ GymbaTask → Gymba_state → DM6006（CAN2）/DM4310_Pitch（CAN1）
+├─ GymbaTask → Gymba_state → DM6006（CAN1）/DM4310_Pitch（CAN2）
                                   └─ ShootTask → Shooter_state → DJI3508（CAN1）/DM4310（CAN2）
 电机反馈 → FDCAN RX → motor_t → Judge → protect → StateUpdate
 CAN 发送队列 → CANTransmit → CAN_Tx → FDCAN TX
@@ -531,7 +552,7 @@ CAN 发送队列 → CANTransmit → CAN_Tx → FDCAN TX
                     │ 角度映射（每 1ms）                           │
                     │ yaw:   targetangle -= stick * yaw_angle_step │
                     │ pitch: targetangle += stick * pitch_angle_step│
-                    │ pitch 目标角 clamp 到 [-15°, +37.5°]         │
+│ pitch 目标角 clamp 到 [0°, +20°]              │
                     └───────────────────────┬──────────────────────┘
                                             │ targetangle
                                             ▼

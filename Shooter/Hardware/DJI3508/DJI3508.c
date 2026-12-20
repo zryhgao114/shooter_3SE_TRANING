@@ -12,9 +12,13 @@ motor_t DJI3508[3];
 //静态分配3个电机的速度环PID
 static pid_type pid_3508_speed[3];
 
-//统一初始化3个DJI3508摩擦轮电机 (绑定CAN2, 共用0x200)
+//统一初始化3个DJI3508摩擦轮电机 (绑定CAN1, 共用0x200)
 void DJIMotorInit(void)
 {
+    static const motor_direction k_dir[3] = {
+        SHOOTER_FRIC_DIR_1, SHOOTER_FRIC_DIR_2, SHOOTER_FRIC_DIR_3
+    };
+
     for (int i = 0; i < 3; i++)
     {
         memset(&DJI3508[i], 0, sizeof(motor_t));
@@ -22,7 +26,7 @@ void DJIMotorInit(void)
         DJI3508[i].type = MOTOR_3508;
         DJI3508[i].id = (uint32_t)(i + 1);              //电机ID: 1/2/3
         DJI3508[i].CAN_id = SHOOTER_FRIC_TX_ID;         //3个电机共用0x200
-        DJI3508[i].dir = SHOOTER_FRIC_DIRECTION;        //⚠️ 上机确认转向
+        DJI3508[i].dir = k_dir[i];                      //三轮均 FORWARD（反馈保持原始符号）
         DJI3508[i].Reductionratio = DJI3508_REDUCTIONRATIO;
 
         //绑定并初始化速度环PID
@@ -41,12 +45,17 @@ void DJIMotorInit(void)
 }
 
 /*
- * CAN2 接收回调里调用
+ * CAN1 接收回调里调用
  * 反馈帧: 机械角度[0..1] | 转速rpm[2..3] | 电流[4..5] | 温度[6] | 保留[7]
  */
 void DJI3508Motor_ParaHandle(motor_t *mot, uint8_t adata[])
 {
     if (mot == NULL || adata == NULL) return;
+
+    if (mot->feedback.FrameCounter == 0U)
+    {
+        Motor_ResetRuntime(mot);
+    }
 
     mot->feedback.FrameCounter++;
 
@@ -70,9 +79,13 @@ void DJI3508Motor_ParaHandle(motor_t *mot, uint8_t adata[])
     mot->initangle = raw_angle;
     mot->realangle = ((float)mot->realcirnum * 2.0f * PI) + raw_angle;
 
-    //C620反馈的是转子rpm
+    /*
+     * C620 反馈的是转子 rpm。实测本车 C620 的转速符号与电流指令符号相反：
+     * 如果反馈和输出同时乘 dir，速度环会变成正反馈（三轮反转后触发方向故障/停转）。
+     * 因此反馈保持 C620 原始符号，只在输出电流上乘 dir 做换向。
+     */
     float speed_rad_s = ((float)mot->feedback.RealSpeed / 60.0f) * 2.0f * PI;
-    mot->realrotationrate = (speed_rad_s / (float)mot->Reductionratio) * (float)mot->dir;
+    mot->realrotationrate = speed_rad_s / (float)mot->Reductionratio;
 }
 
 //速度环：目标转速(rad/s) -> 电流值
@@ -107,7 +120,13 @@ void DJI3508Send(QueueHandle_t can_tx_queue)
 
     for (int i = 0; i < 3; i++)
     {
-        uint16_t current = (uint16_t)DJI3508[i].out;
+        /*
+         * motor_t.out 是 float；必须先从 float 转成有符号 int16，再取低 16 位。
+         * 直接 (uint16_t)负float 在 ArmClang 会生成 VCVT.U32.F32，负数被饱和成 0：
+         * 反向后 out 为负（截图里是 -3413），发出去的电流却变成 0，三轮就不转。
+         */
+        int16_t current_signed = (int16_t)DJI3508[i].out;
+        uint16_t current = (uint16_t)current_signed;
 
         tx_frame.data[i * 2]     = (uint8_t)((current >> 8) & 0xFFU);
         tx_frame.data[i * 2 + 1] = (uint8_t)(current & 0xFFU);

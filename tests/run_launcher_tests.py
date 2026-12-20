@@ -131,6 +131,7 @@ extern FDCAN_HandleTypeDef hfdcan1, hfdcan2;
 #define FDCAN_IT_RX_FIFO0_NEW_MESSAGE 1U
 #define FDCAN_IT_RX_FIFO1_NEW_MESSAGE 2U
 #define FDCAN_REJECT 0U
+#define FDCAN_ACCEPT_IN_RX_FIFO1 1U
 #define FDCAN_REJECT_REMOTE 0U
 #define FDCAN_DATA_FRAME 0U
 #define FDCAN_REMOTE_FRAME 1U
@@ -195,6 +196,7 @@ void __set_PRIMASK(uint32_t v);
     "usart.h": """
 #include "main.h"
 extern UART_HandleTypeDef huart1;
+extern UART_HandleTypeDef huart10;
 """,
     "cmsis_os.h": """
 #include <stdint.h>

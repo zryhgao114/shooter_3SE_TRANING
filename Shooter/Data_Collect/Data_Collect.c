@@ -23,18 +23,18 @@ extern TaskHandle_t ShootTaskHandle;
 extern TaskHandle_t CANTransmitHandle;
 #endif
 
-/* 当前工程的 CAN 拓扑（来自 system.h / 各电机头文件）：
- *   CAN_Instance[0] -> FDCAN1 : DM4310（Pitch） + DJI3508 x3（Shooter）
- *   CAN_Instance[1] -> FDCAN2 : DM6006（Yaw）  + DM4310（Dial）
+/* 当前工程的 CAN 拓扑（来自 system.h / 各电机头文件，12.20 新接线）：
+ *   CAN_Instance[0] -> FDCAN1 : DM6006（Yaw） + DJI3508 x3（Shooter）
+ *   CAN_Instance[1] -> FDCAN2 : DM4310（Pitch） + DM4310（Dial）
  */
-#define DC_CAN_INDEX_PITCH       0U
+#define DC_CAN_INDEX_PITCH       1U
 #define DC_CAN_INDEX_SHOOTER     0U
-#define DC_CAN_INDEX_YAW         1U
+#define DC_CAN_INDEX_YAW         0U
 #define DC_CAN_INDEX_DIAL        1U
 
 #define DC_CAN_ID_YAW            0x007U
-#define DC_CAN_ID_DIAL           0x108U
-#define DC_CAN_ID_PITCH          0x001U    /* pitch DM4310 标准帧 ID（反馈 0x011） */
+#define DC_CAN_ID_DIAL           0x108U    /* 位置速度模式帧地址 0x100 + CAN ID 0x08（反馈 0x18） */
+#define DC_CAN_ID_PITCH          0x06U     /* Pitch 是 MIT 模式，帧 ID = 配置的 CAN ID 字面值 0x06（反馈 0x16） */
 #define DC_CAN_ID_SHOOTER        0x200U
 
 /* 协议限幅（和驱动层一致；真正测试建议先从小幅值开始）。 */
@@ -56,8 +56,8 @@ extern TaskHandle_t CANTransmitHandle;
 #define DC_PITCH_T_MAX           (10.0f)
 #define DC_PITCH_V_MIN           (-30.0f)
 #define DC_PITCH_V_MAX           (30.0f)
-#define DC_PITCH_P_MIN           (-12.5f)
-#define DC_PITCH_P_MAX           (12.5f)
+#define DC_PITCH_P_MAX           (3.14f)   /* 与 PITCH_DM_P_MAX / 上位机 PMAX 一致 */
+#define DC_PITCH_P_MIN           (-DC_PITCH_P_MAX)
 
 #define DC_SHOOTER_CURRENT_MIN   (-16000.0f)
 #define DC_SHOOTER_CURRENT_MAX   (16000.0f)
@@ -104,9 +104,9 @@ static bool DcMotorRange(DataCollect_Motor_t motor, DcMotorRange_t *range)
         case DATA_COLLECT_MOTOR_PITCH:
             *range = (DcMotorRange_t){DC_PITCH_T_MIN, DC_PITCH_T_MAX, DC_CAN_INDEX_PITCH};
             return true;
+        /* Dial 是位置速度模式（float P_des/V_des），没有力矩开环接口 */
         case DATA_COLLECT_MOTOR_DIAL:
-            *range = (DcMotorRange_t){DC_DIAL_T_MIN, DC_DIAL_T_MAX, DC_CAN_INDEX_DIAL};
-            return true;
+            return false;
         case DATA_COLLECT_MOTOR_SHOOTER1:
         case DATA_COLLECT_MOTOR_SHOOTER2:
         case DATA_COLLECT_MOTOR_SHOOTER3:
@@ -264,18 +264,24 @@ static void DcSendYaw(float torque)
                     DC_YAW_T_MIN, DC_YAW_T_MAX);
 }
 
-static void DcSendDial(float torque)
+static void DcSendDmDisable(uint8_t can_index, uint32_t id)
 {
-    DcSendDmCommand(DC_CAN_INDEX_DIAL, DC_CAN_ID_DIAL, torque,
-                    DC_DIAL_P_MIN, DC_DIAL_P_MAX,
-                    DC_DIAL_V_MIN, DC_DIAL_V_MAX,
-                    DC_DIAL_T_MIN, DC_DIAL_T_MAX);
+    uint8_t data[8];
+    memset(data, 0xFF, sizeof(data));
+    data[7] = 0xFDU;
+    DcSendRaw(can_index, id, data);
 }
 
-/* pitch 现在也是 DM4310（MIT 协议），激励量为力矩 N*m，与拨盘同格式。 */
-static void DcSendPitch(float torque)
+/* 拨盘是位置速度模式：非目标时只发失能帧，不能把 MIT 位域帧发到 0x108。 */
+static void DcSendDial(float unused)
 {
-    DcSendDmCommand(DC_CAN_INDEX_PITCH, DC_CAN_ID_PITCH, torque,
+    (void)unused;
+    DcSendDmDisable(DC_CAN_INDEX_DIAL, DC_CAN_ID_DIAL);
+}
+
+static void DcSendPitch(float unused)
+{
+    DcSendDmCommand(DC_CAN_INDEX_PITCH, DC_CAN_ID_PITCH, unused,
                     DC_PITCH_P_MIN, DC_PITCH_P_MAX,
                     DC_PITCH_V_MIN, DC_PITCH_V_MAX,
                     DC_PITCH_T_MIN, DC_PITCH_T_MAX);

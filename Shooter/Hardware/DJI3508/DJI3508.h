@@ -11,7 +11,13 @@
 #define SHOOTER_FRIC_MOTOR_TYPE       MOTOR_3508
 #define SHOOTER_FRIC_CONTROL_MODE     MODE_CURRENT
 #define DJI3508_REDUCTIONRATIO        19
-#define SHOOTER_FRIC_DIRECTION        FORWARD                     //电机反转->退弹
+/*
+ * 去掉反馈侧的 dir 后，实机三轮的 C620 原始转速符号与输出电流符号关系一致：
+ * 正电流 -> 正反馈转速。因此三轮都用 FORWARD；反馈保持 C620 原始符号。
+ */
+#define SHOOTER_FRIC_DIR_1            FORWARD
+#define SHOOTER_FRIC_DIR_2            FORWARD
+#define SHOOTER_FRIC_DIR_3            FORWARD
 
 #define SHOOTER_FRIC_LEFT_MOTOR_ID      1U
 #define SHOOTER_FRIC_RIGHT_MOTOR_ID     2U

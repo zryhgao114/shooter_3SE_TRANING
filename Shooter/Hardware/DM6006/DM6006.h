@@ -4,8 +4,8 @@
 /* 本头文件用到 motor_t / motor_control_mode / QueueHandle_t，必须自包含 */
 #include "motor_init.h"
 
-//gimbal yaw（与拨盘 DM4310 共 CAN2）
-#define GIMBAL_YAW_CAN_INDEX          SYSTEM_CAN2_INDEX
+//gimbal yaw（新接线在 CAN1，与 3 个摩擦轮 DJI3508 共总线）
+#define GIMBAL_YAW_CAN_INDEX          SYSTEM_CAN1_INDEX
 #define GIMBAL_YAW_MOTOR_TYPE         MOTOR_DM6006
 #define GIMBAL_YAW_MOTOR_ID           0x07U
 #define GIMBAL_YAW_FEEDBACK_ID        0x017U

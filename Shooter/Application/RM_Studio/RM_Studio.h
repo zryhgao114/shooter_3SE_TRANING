@@ -30,7 +30,7 @@
 
 /* UART handle used by the built-in HAL transport. */
 #ifndef RM_STUDIO_UART_HANDLE
-#define RM_STUDIO_UART_HANDLE huart1
+#define RM_STUDIO_UART_HANDLE huart10
 #endif
 
 /* Blocking HAL_UART_Transmit timeout. 100 ms covers 512 bytes at 115200 bps. */

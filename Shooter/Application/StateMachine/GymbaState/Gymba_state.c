@@ -160,7 +160,7 @@ void Gymba_Init(void)
     Gymba_ResetRuntime();
 
     DM6006Enable(CAN_Instance[GIMBAL_YAW_CAN_INDEX].tx_queue);
-    /* DM4310 上电后需先收使能帧（0xFF×7+0xFC）才出力 */
+    /* DM4310 pitch 是 MIT 模式：上电先收使能帧（0xFF×7+0xFC）才出力 */
     DM4310_PitchEnable(CAN_Instance[GIMBAL_PITCH_CAN_INDEX].tx_queue);
 
     s_last_enable = xTaskGetTickCount();
@@ -186,10 +186,23 @@ void Gymba_Run(void)
     const bool pitch_fb = (s_pitch_fc_last != 0U) &&
                           ((TickType_t)(now - s_pitch_fc_tick) < pdMS_TO_TICKS(GYMBA_FB_TIMEOUT_MS));
 
+    /* 反馈掉线/超时：清掉该电机运行期数据（含 FrameCounter=0）。
+     * 电机重新上电后角度零点会重置，等新反馈到来时重新从新角度开始，不沿用旧目标。 */
+    if (!yaw_fb)
+    {
+        Motor_ResetRuntime(&DM6006);
+        s_yaw_fc_last = 0U;
+    }
+    if (!pitch_fb)
+    {
+        Motor_ResetRuntime(&DM4310_Pitch);
+        s_pitch_fc_last = 0U;
+    }
+
     g_gymba_state.yaw_fb_lost   = yaw_fb ? 0U : 1U;
     g_gymba_state.pitch_fb_lost = pitch_fb ? 0U : 1U;
 
-    /* 达妙需要使能帧：yaw 与 pitch 都按周期补发（上电顺序不一致时自动接上） */
+    /* 达妙需要使能帧：yaw 与 pitch 都是 MIT 模式，按周期补发（上电顺序不一致时自动接上） */
     if ((TickType_t)(now - s_last_enable) >= pdMS_TO_TICKS(GYMBA_DM_ENABLE_PERIOD_MS))
     {
         s_last_enable = now;

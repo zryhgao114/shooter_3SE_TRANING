@@ -7,9 +7,9 @@
 #include "system.h"
 
 /*
- * 云台 pitch 驱动：DM4310，MIT 协议，FDCAN1。
- * 结构移植自 main 12.16 的云台 pitch（MG6012-i8，位置环 + 速度环 + 前馈），
- * 只把电机换为 DM4310：协议帧改为 MIT，单位改为 N*m，限幅/保护阈值按本轴配置。
+ * 云台 pitch 驱动：DM4310，MIT 模式，FDCAN2。
+ * 位置环 + 速度环 → 力矩，全部在本工程内部闭环，MIT 帧里 kp=kd=0，
+ * 反馈是 MIT 位域格式。
  */
 
 motor_t DM4310_Pitch;
@@ -83,7 +83,11 @@ void DM4310_PitchInit(void)
 void DM4310_PitchParaHandle(motor_t *mot, uint8_t adata[])
 {
     if (mot == NULL || adata == NULL) return;
-    if ((adata[0] & 0x0FU) != (mot->id & 0x0FU)) return;
+
+    if (mot->feedback.FrameCounter == 0U)
+    {
+        Motor_ResetRuntime(mot);
+    }
 
     mot->feedback.FrameCounter++;
     mot->error_id = (uint8_t)(adata[0] >> 4);
@@ -106,7 +110,7 @@ void DM4310_PitchParaHandle(motor_t *mot, uint8_t adata[])
  * 每1ms调用一次：
  *   positionPID: 目标角度 -> 目标转速
  *   speedPID   : 目标转速 -> 目标力矩
- * MIT帧里 kp/kd 填0，只用力矩，闭环全部在本工程的PID里做。
+ * MIT 帧里 kp/kd 填0，只用力矩，闭环全部在本工程的 PID 里做。
  */
 void DM4310_PitchControl(void)
 {
@@ -140,7 +144,7 @@ void DM4310_PitchControl(void)
     uint16_t tor_tmp = float_to_uint(target_torque * (float)mot->dir, PITCH_DM_T_MIN, PITCH_DM_T_MAX, 12);
 
     mot->can_txframe.id = mot->CAN_id;
-    mot->can_txframe.is_extended = 0;   //标准帧，与 0x11 反馈帧一致
+    mot->can_txframe.is_extended = 0;   // 标准帧，与 0x16 反馈帧一致
     mot->can_txframe.dlc = 8U;
 
     mot->can_txframe.data[0] = (uint8_t)(pos_tmp >> 8);
@@ -153,7 +157,7 @@ void DM4310_PitchControl(void)
     mot->can_txframe.data[7] = (uint8_t)(tor_tmp & 0xFFU);
 }
 
-//使能帧: 7个0xFF + 0xFC
+//使能帧（MIT 帧 ID = 配置的 CAN ID 0x06）: 7个0xFF + 0xFC
 void DM4310_PitchEnable(QueueHandle_t can_tx_queue)
 {
     if (can_tx_queue == NULL) return;
@@ -161,19 +165,18 @@ void DM4310_PitchEnable(QueueHandle_t can_tx_queue)
     CAN_TxFrame_t frame;
     memset(&frame, 0, sizeof(frame));
 
-    frame.id = DM4310_Pitch.CAN_id;
     frame.is_extended = 0;              //标准帧
     frame.dlc = 8U;
 
     for (uint8_t i = 0; i < 7U; i++) frame.data[i] = 0xFFU;
-    frame.data[7] = 0xFCU;
-
+    frame.id = DM4310_Pitch.CAN_id;
+    frame.data[7] = 0xFCU;   // 使能
     (void)xQueueSend(can_tx_queue, &frame, 0U);
 }
 
 /*
- * 释放：发送 kp=kd=0、力矩=0 的 MIT 帧，电机保持使能但不出力，
- * 同时把目标对齐到当前位置并清掉PID，下次接管时不会有跳变。
+ * 释放：发送 kp=kd=0、力矩=0 的 MIT 帧（电机保持使能但不出力），
+ * 同时把目标对齐到当前位置并清掉 PID，下次接管时不会有跳变。
  */
 void DM4310_PitchRelease(void)
 {
@@ -196,9 +199,9 @@ void DM4310_PitchRelease(void)
     mot->can_txframe.data[0] = (uint8_t)(pos_tmp >> 8);
     mot->can_txframe.data[1] = (uint8_t)(pos_tmp & 0xFFU);
     mot->can_txframe.data[2] = (uint8_t)(vel_tmp >> 4);
-    mot->can_txframe.data[3] = (uint8_t)((vel_tmp & 0x0FU) << 4);   //kp=0
+    mot->can_txframe.data[3] = (uint8_t)((vel_tmp & 0x0FU) << 4);   // kp=0
     mot->can_txframe.data[4] = 0x00U;
-    mot->can_txframe.data[5] = 0x00U;                               //kd=0
+    mot->can_txframe.data[5] = 0x00U;                               // kd=0
     mot->can_txframe.data[6] = (uint8_t)((tor_tmp >> 8) & 0x0FU);
     mot->can_txframe.data[7] = (uint8_t)(tor_tmp & 0xFFU);
 }

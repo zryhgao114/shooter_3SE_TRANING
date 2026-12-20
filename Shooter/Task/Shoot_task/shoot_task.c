@@ -21,6 +21,10 @@ void ShootTask(void *argument)
         {
             Shoot_Push();
         }
+        else if ((state.rc_state == FINE) && (state.shoot_state == LOAD))
+        {
+            Shoot_Load();
+        }
         else
         {
             Shoot_Block();

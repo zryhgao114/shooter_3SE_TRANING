@@ -30,7 +30,8 @@ typedef enum
     STOP = 0U,
     READY,
     PUSH,
-    BLOCK
+    BLOCK,
+    LOAD
 } shoot_state_t;
 
 typedef struct
@@ -77,7 +78,7 @@ extern RC_Ctrl_t      now;      /* 遥控快照，StateUpdate 里更新 */
  * 二、CAN 索引 / 任务周期 / 任务句柄 / 栈和优先级
  * ============================================================ */
 
-/* CAN1：pitch DM4310 + 3 个摩擦轮 DJI3508；CAN2：yaw DM6006 + 拨盘 DM4310 */
+/* CAN1：yaw DM6006 + 3 个摩擦轮 DJI3508；CAN2：pitch DM4310 + 拨盘 DM4310 */
 #define SYSTEM_CAN1_INDEX       0U
 #define SYSTEM_CAN2_INDEX       1U
 
@@ -139,8 +140,8 @@ extern TaskHandle_t   RemoteTaskHandle;
  * 注意 DM6006 的 MIT 位置字段量程是 ±12.5rad，控制层会自动取最近的一圈。 */
 
 /* pitch 机械限位（度，电机协议位置乘方向后的坐标） */
-#define GYMBA_PITCH_MIN_DEG         (-15.0f)
-#define GYMBA_PITCH_MAX_DEG         (37.5f)
+#define GYMBA_PITCH_MIN_DEG         (0.0f)
+#define GYMBA_PITCH_MAX_DEG         (20.0f)
 #define GYMBA_PITCH_TRIP_MARGIN_DEG 2.0f
 
 /* yaw 堵转 */
@@ -165,9 +166,33 @@ extern TaskHandle_t   RemoteTaskHandle;
 #define SHOOT_FRIC_RAMP_RAD_S2      20.0f       /* 摩擦轮升降速斜坡，rad/s² */
 #define SHOOT_FRIC_READY_RATIO      0.95f       /* 实际转速达到目标的这个比例才允许拨弹 */
 
-#define SHOOT_STIR_STEP_RAD         1.0471976f  /* 60° 一格 */
+/*
+ * 拨盘一格一格推：大角度/小角度交替连续拨动，第一格从大角度开始。
+ * 要改步距只改下面两个角度宏；RAD 宏自动换算。
+ */
+#define SHOOT_STIR_STEP_LARGE_DEG   60.0f
+#define SHOOT_STIR_STEP_SMALL_DEG   30.0f
+#define SHOOT_STIR_STEP_LARGE_RAD   (SHOOT_STIR_STEP_LARGE_DEG * 0.017453292519943295f)
+#define SHOOT_STIR_STEP_SMALL_RAD   (SHOOT_STIR_STEP_SMALL_DEG * 0.017453292519943295f)
+/* 单次 P_des 增量不能超过 π（位置速度模式最短路径），大步距拆成 ≤120° 的子步连续走完 */
+#define SHOOT_STIR_SUBSTEP_MAX_DEG  120.0f
+#define SHOOT_STIR_SUBSTEP_MAX_RAD  (SHOOT_STIR_SUBSTEP_MAX_DEG * 0.017453292519943295f)
 #define SHOOT_STIR_MAX_PENDING_RAD  0.25f       /* 上一格误差小于此值才接受下一发 */
 #define SHOOT_STIR_STEP_SIGN        (+1)
+/* 大角度 -> 小角度 为一个周期；大小之间停 1s，周期之间停 3s */
+#define SHOOT_STIR_GAP_MS           1000U
+#define SHOOT_STIR_CYCLE_GAP_MS     3000U
+
+/* ---- LOAD（S1 上=1，S2 下=3，此时云台为 FINE）：拨盘缓慢匀速向上推弹 ---- */
+#define SHOOT_LOAD_PUSH_TIME_MS     2000U       /* 推动持续时间，可调 */
+#define SHOOT_LOAD_SPEED_RAD_S      0.5f        /* 拨盘匀速速度（约 28.6°/s） */
+#define SHOOT_LOAD_DIRECTION_SIGN   (+1)        /* +1 在拨盘坐标里为向上推 */
+
+/* PROTECT 状态下的摩擦轮紧急制动：高速限幅满幅，低速按速度比例收回，避免低速满幅反接抖动 */
+#define SHOOT_FRIC_PROTECT_BRAKE_CURRENT_MAX 16000.0f /* 制动电流硬限幅 */
+#define SHOOT_FRIC_PROTECT_BRAKE_KP          2000.0f  /* 制动电流 = |轮速| × KP，8rad/s 以上饱和 */
+#define SHOOT_FRIC_PROTECT_START_RAD_S       0.50f    /* 进入制动，带回差避免零速附近来回触发 */
+#define SHOOT_FRIC_PROTECT_STOP_RAD_S        0.20f    /* 低于此速度退出本段制动 */
 
 #define SHOOT_FB_TIMEOUT_MS         20U
 #define SHOOT_DM_ENABLE_PERIOD_MS   500U

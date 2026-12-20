@@ -10,11 +10,14 @@
 #include "fdcan.h"
 
 /*
- * 当前硬件总线拓扑（两条总线）：
- *   CAN1 (FDCAN1, index 0, RX FIFO0) : 云台 pitch DM4310 (0x01 / 0x11)
+ * 当前硬件总线拓扑（两条总线，12.20 新接线）：
+ *   CAN1 (FDCAN1, index 0, RX FIFO0) : 云台 yaw DM6006 (0x07 / 0x17)
  *                                      + 摩擦轮 DJI3508 x3 (0x200 / 0x201~0x203)
- *   CAN2 (FDCAN2, index 1, RX FIFO1) : 云台 yaw DM6006 (0x07 / 0x017)
- *                                      + 拨盘 DM4310 (0x108 / 0x018)
+ *   CAN2 (FDCAN2, index 1, RX FIFO1) : 云台 pitch DM4310 (MIT 帧 0x06 / 反馈 0x16)
+ *                                      + 拨盘 DM4310 (位置速度帧 0x108 / 反馈 0x18)
+ * 两个 DM4310 模式不同：pitch 是 MIT 模式（配置的 CAN ID=0x06，MIT 帧 ID 直接用 0x06，
+ * 位域负载）；拨盘是位置速度模式（配置的 CAN ID=0x08，控制帧地址 0x100+0x08=0x108，
+ * 负载 float P_des + float V_des）。两者反馈都是 MIT 位域格式，Master ID 0x16/0x18。
  * FDCAN3 不再使用。
  */
 #define CAN_COUNT         2U
@@ -50,6 +53,8 @@ typedef struct
 extern CAN_Instance_t CAN_Instance[CAN_COUNT];
 extern QueueSetHandle_t CAN_Queue;
 extern volatile uint32_t g_can_start_error;
+/* 调试：最近一次被当作 pitch 反馈接收的实际 CAN ID（正常应为 0x16） */
+extern volatile uint32_t g_can2_pitch_rx_id;
 
 /* 对外接口。静态辅助函数只在 can.c 内部声明，避免每个包含者都产生无定义的 static 函数 */
 void CANInit(void);

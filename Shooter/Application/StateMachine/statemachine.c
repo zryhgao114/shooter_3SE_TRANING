@@ -82,7 +82,7 @@ void StateUpdate(void)
         default:         state.rc_state = LOCKED;
                          State_ForceStop(); break;
         }
-        //发射状态判断：左拨 s1 上1=STOP，中2=READY，下3=PUSH
+        //发射状态判断（S2 下=FINE 时）：s1 上1=LOAD，中2=READY，下3=PUSH
         if (state.rc_state == FINE)
         {
             if (now.rc.s1 == RC_SW_DOWN)
@@ -97,7 +97,8 @@ void StateUpdate(void)
             }
             else
             {
-                state.shoot_state = STOP;
+                /* s1 上(1) + s2 下(3)：LOAD，拨盘缓慢向上推弹 */
+                state.shoot_state = LOAD;
                 state.shoot_speed = 0.0f;
             }
         }
