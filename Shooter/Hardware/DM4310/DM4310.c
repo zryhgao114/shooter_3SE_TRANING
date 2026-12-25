@@ -5,6 +5,7 @@
 #include "PID.h"
 #include "FreeRTOS.h"
 #include "system.h"
+#include "safety.h"
 
 motor_t DM4310;
 
@@ -177,7 +178,8 @@ void DM4310Send(QueueHandle_t can_tx_queue)
 {
     if (can_tx_queue == NULL) return;
 
-    (void)xQueueSend(can_tx_queue, &DM4310.can_txframe, 0U);
+    Safety_ReportCanQueueTx(DIAL_CAN_INDEX,
+                            xQueueSend(can_tx_queue, &DM4310.can_txframe, 0U) == pdPASS);
 }
 
 /*
@@ -186,11 +188,19 @@ void DM4310Send(QueueHandle_t can_tx_queue)
  *         并持续 DM4310_OVER_CNT 个周期。
  *   不再用外部“位置误差大 + 低速 + 虚拟力矩饱和”判堵转：位置速度模式的
  *   起步/换向阶段本来就低速，会被误判后反复进 PROTECT（表现为拨盘卡死、
- *   红绿交替闪、摩擦轮也只短暂给电）。堵转/过载由电机内部保护及故障码负责。
+ *   红绿交替闪、摩擦轮也只短暂给电）。
+ *   拨盘机械堵转检测：未实现。位置速度模式控制帧没有力矩字段，反馈力矩也未经
+ *   实车标定，外部无法可靠区分堵转与正常起步；目前只依赖电机内部过载保护，
+ *   电机反馈故障码 >= 0x8 时 Safety 拒绝复位。
+ *   疯转触发后锁存到 Safety，不再自动解除。
  */
 static uint16_t dm4310_over_cnt;        //疯转持续计数
-static uint16_t dm4310_recover_cnt;     //恢复持续计数
 static uint32_t dm4310_last_frame;      //上一帧反馈计数，用来判断反馈是否更新
+
+bool DM4310_OverspeedPending(void)
+{
+    return dm4310_over_cnt != 0U;
+}
 
 void DM4310_Judge(void)
 {
@@ -226,16 +236,6 @@ void DM4310_Judge(void)
     if (dm4310_over_cnt >= DM4310_OVER_CNT)
     {
         mot->protect = 1U;
-        dm4310_recover_cnt = 0U;
-    }
-    else if (mot->protect != 0U)
-    {
-        //故障消失并持续一段时间才解除，滤掉抖动
-        if (dm4310_recover_cnt < DM4310_RECOVER_CNT) dm4310_recover_cnt++;
-        if (dm4310_recover_cnt >= DM4310_RECOVER_CNT)
-        {
-            mot->protect = 0U;
-            dm4310_recover_cnt = 0U;
-        }
+        Safety_Latch(SAFETY_DETAIL_DIAL_OVERSPEED);
     }
 }

@@ -9,6 +9,7 @@
 #include "system.h"
 #include "DJI3508.h"
 #include "DM4310.h"
+#include "safety.h"
 
 /*
  * 发射机构状态机
@@ -16,8 +17,8 @@
  *   READY : 摩擦轮慢速待机，拨盘释放（不保持也不步进）
  *   PUSH  : 摩擦轮斜坡加速到 PUSH 速度；拨盘按周期推弹：
  *           大角度 -> 停 SHOOT_STIR_GAP_MS(1s) -> 小角度 -> 停 SHOOT_STIR_CYCLE_GAP_MS(3s) -> 循环
- *   LOAD  : 摩擦轮释放，拨盘按 SHOOT_LOAD_SPEED_RAD_S 匀速向上推，
- *           持续 SHOOT_LOAD_PUSH_TIME_MS 后停止（S1=1 上，S2=3 下，云台 FINE）
+ *   LOAD  : 摩擦轮释放，保持该档位时拨盘按 SHOOT_LOAD_SPEED_RAD_S 持续匀速向上推
+ *           （S1=1 上，S2=3 下，云台 FINE），离开档位即停
  *   STOP/BLOCK : 释放摩擦轮和拨盘
  *
  * 任务侧只负责按 state.shoot_state 调 Ready/Push/Load/Block，并每 1ms 调 Run。
@@ -55,7 +56,6 @@ typedef enum
 static StirPhase_t s_stir_phase;
 static float s_stir_remaining_rad;     /* 当前这一格还剩多少角度没发 */
 static TickType_t s_stir_resume_tick;  /* 停顿结束、开始下一格的时间 */
-static TickType_t s_load_start_tick;   /* LOAD 开始缓慢推弹的时间 */
 /* PROTECT 制动回差状态：每轮独立，避免零速附近反复满幅反接造成颤动 */
 static bool s_fric_brake_active[3];
 
@@ -125,7 +125,6 @@ void Shoot_Init(void)
     s_last_enable = xTaskGetTickCount();
     s_dial_enabled = false;
     s_dial_ctrl_valid = false;
-    s_load_start_tick = 0U;
     memset(s_fric_brake_active, 0, sizeof(s_fric_brake_active));
     Shoot_ResetStirCycle();
 
@@ -178,8 +177,7 @@ void Shoot_Push(void)
 
 /*
  * LOAD（S1 上=1，S2 下=3，云台 FINE）：
- * 摩擦轮释放；拨盘使能后按 SHOOT_LOAD_SPEED_RAD_S 匀速向上推，
- * 持续 SHOOT_LOAD_PUSH_TIME_MS 后停在最终目标。离开 LOAD 再进可重新触发。
+ * 摩擦轮释放；拨盘使能后按 SHOOT_LOAD_SPEED_RAD_S 持续匀速向上推，离开 LOAD 即释放。
  */
 void Shoot_Load(void)
 {
@@ -187,7 +185,6 @@ void Shoot_Load(void)
     {
         DM4310Release();
         s_dial_ctrl_valid = false;
-        s_load_start_tick = 0U;
         g_shooter_state.load_running = 0U;
         g_shooter_state.load_done = 0U;
         Shoot_ResetStirCycle();
@@ -219,18 +216,21 @@ void Shoot_Block(void)
     DJI3508Release();
     DM4310Release();
     s_dial_ctrl_valid = false;
-    s_load_start_tick = 0U;
     g_shooter_state.load_running = 0U;
     g_shooter_state.load_done = 0U;
     Shoot_ResetStirCycle();
 }
 
 /*
- * PROTECT 状态下的摩擦轮紧急制动：
+ * PROTECT / Safety 停止下的摩擦轮受控制动：
  * 高速给满幅反向电流（钳位 MAX），低速按 |速度|×KP 线性收回并以 MAX 限幅。
  * 之前低速也硬切 ±16000 会在 0 rad/s 附近反复满幅反接，形成正负交替的力矩脉冲，
  * 电机看起来没转但抖动/发麻；加 START/STOP 回差后，停稳后不会在零速附近来回触发。
- * 每个轮都按自己的 dir 取制动方向（现在三轮统一 FORWARD）。
+ * 低于 STOP 速度后电流归零（自由滑行到静止），所以“输出为零”不代表已经停转，
+ * 进入制动的依据始终是实测转速。
+ * 制动方向在电流坐标系里取：C620 反馈保持原始符号，正电流对应正转速，
+ * 所以制动电流与实测转速反号，与 dir 无关（dir 只用于速度环的机构坐标换算）。
+ * 反馈丢失时 FbAlive 已把转速清零，这里不会盲目给制动电流。
  */
 static void Shoot_FricEmergencyBrake(void)
 {
@@ -258,8 +258,7 @@ static void Shoot_FricEmergencyBrake(void)
             float brake = abs_speed * SHOOT_FRIC_PROTECT_BRAKE_KP;
             if (brake > SHOOT_FRIC_PROTECT_BRAKE_CURRENT_MAX)
                 brake = SHOOT_FRIC_PROTECT_BRAKE_CURRENT_MAX;
-            const float dir = (float)DJI3508[i].dir;
-            DJI3508[i].out = (speed > 0.0f) ? (-dir * brake) : (dir * brake);
+            DJI3508[i].out = (speed > 0.0f) ? -brake : brake;
         }
         else
         {
@@ -272,8 +271,11 @@ static void Shoot_FricEmergencyBrake(void)
 void Shoot_Run(void)
 {
     const TickType_t now = xTaskGetTickCount();
+    /* 直接查询 Safety，而不只看 state.rc_state：DecisionTask 刚锁存的故障
+     * 不会因为本任务先于 StateUpdate 运行而漏掉一个周期 */
+    const bool safety_stop = (state.rc_state == PROTECT) || Safety_ShooterStopRequired();
 
-    if (state.rc_state != PROTECT)
+    if (!safety_stop)
     {
         for (int i = 0; i < 3; i++) s_fric_brake_active[i] = false;
     }
@@ -291,13 +293,18 @@ void Shoot_Run(void)
     const bool push_mode = (g_shooter_state.mode == 2U);
     const bool load_mode = (g_shooter_state.mode == 3U);
     const bool dial_run = push_mode || load_mode;
+    if (!load_mode)
+    {
+        g_shooter_state.load_running = 0U;
+        g_shooter_state.load_done = 0U;
+    }
 
     /*
      * DM4310 位置速度模式：失能后重新进入 PUSH/LOAD 要先发使能帧，
      * 运行中每 500ms 补发使能（不影响已经使能的电机）。
      */
     bool dial_enable_queued = false;
-    if (!dial_run)
+    if (!dial_run || safety_stop)
     {
         s_dial_enabled = false;
     }
@@ -313,8 +320,9 @@ void Shoot_Run(void)
     g_shooter_state.fric_fb_lost = fric_fb ? 0U : 1U;
     g_shooter_state.dial_fb_lost = dial_fb ? 0U : 1U;
 
-    /* PROTECT：摩擦轮速度不为零就紧急制动，拨盘保持失能，不再进入正常发射逻辑 */
-    if (state.rc_state == PROTECT)
+    /* PROTECT / Safety 停止：三路摩擦轮按实测转速受控制动，拨盘发失能帧，
+     * 不再进入正常发射逻辑；PID 每周期清零，恢复后从 0 重新斜坡 */
+    if (safety_stop)
     {
         g_shooter_state.active = 0U;
         g_shooter_state.firing = 0U;
@@ -323,7 +331,6 @@ void Shoot_Run(void)
         g_shooter_state.fric_cmd_rad_s = 0.0f;
         s_dial_enabled = false;
         s_dial_ctrl_valid = false;
-        s_load_start_tick = 0U;
         g_shooter_state.load_running = 0U;
         g_shooter_state.load_done = 0U;
         Shoot_ResetStirCycle();
@@ -405,7 +412,6 @@ void Shoot_Run(void)
         Shoot_ResetStirCycle();
         if (load_mode)
         {
-            s_load_start_tick = 0U;
             g_shooter_state.load_running = 0U;
             g_shooter_state.load_done = 0U;
         }
@@ -414,17 +420,17 @@ void Shoot_Run(void)
     {
         if (!s_dial_ctrl_valid)
         {
-            /* 进入 LOAD 第一次拿到反馈：锚当前位置并开始计时 */
+            /* 进入 LOAD 第一次拿到反馈：锚当前位置 */
             DM4310.targetangle = DM4310.realangle;
             if (DM4310.positionPID != NULL) PID_Reset(DM4310.positionPID);
             if (DM4310.speedPID != NULL) PID_Reset(DM4310.speedPID);
-            s_load_start_tick = now;
             s_dial_ctrl_valid = true;
-            g_shooter_state.load_done = 0U;
         }
 
-        const uint32_t elapsed_ticks = (uint32_t)(now - s_load_start_tick);
-        const bool running = elapsed_ticks < (uint32_t)pdMS_TO_TICKS(SHOOT_LOAD_PUSH_TIME_MS);
+        /* 卡弹时目标只领先实测一小段，不无限累加，卡弹解除后不会猛冲 */
+        const bool running =
+            fabsf(DM4310WrapPosition(DM4310.targetangle - DM4310.realangle)) <
+            SHOOT_STIR_MAX_PENDING_RAD;
         if (running)
         {
             /* 位置速度模式：每 1ms 累加一点目标角，等效拨盘以固定低速匀速转动 */
@@ -433,7 +439,7 @@ void Shoot_Run(void)
             DM4310.targetangle = DM4310WrapPosition(next);
         }
         g_shooter_state.load_running = running ? 1U : 0U;
-        g_shooter_state.load_done = running ? 0U : 1U;
+        g_shooter_state.load_done = 0U;
 
         DM4310Control();
     }

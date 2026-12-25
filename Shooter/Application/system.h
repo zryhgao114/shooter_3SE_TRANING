@@ -78,9 +78,10 @@ extern RC_Ctrl_t      now;      /* 遥控快照，StateUpdate 里更新 */
  * 二、CAN 索引 / 任务周期 / 任务句柄 / 栈和优先级
  * ============================================================ */
 
-/* CAN1：yaw DM6006 + 3 个摩擦轮 DJI3508；CAN2：pitch DM4310 + 拨盘 DM4310 */
+/* CAN1：yaw DM6006 + 3 个摩擦轮 DJI3508；CAN2：pitch DM4310；CAN3(CAN-FD)：拨盘 DM4310 */
 #define SYSTEM_CAN1_INDEX       0U
 #define SYSTEM_CAN2_INDEX       1U
+#define SYSTEM_CAN3_INDEX       2U
 
 #define TASK_TRANSMIT_PERIOD_MS 10U
 
@@ -126,7 +127,7 @@ extern TaskHandle_t   RemoteTaskHandle;
 
 /* ---- 云台：角度映射；摇杆满量程时每个 1ms 控制周期累加的角度步长，单位 rad ----
  * ROUGH 档步长大于 FINE 档；默认值相当于原速度默认值 × 0.001s。
- * yaw 不设绝对角度上限；pitch 到 GYMBA_PITCH_MIN_DEG/MAX_DEG 后停止。 */
+ * yaw 与 pitch 都不设绝对角度上限。 */
 #define ROUGH_GYMBA_YAW_ANGLE_STEP      0.004f
 #define FINE_GYMBA_YAW_ANGLE_STEP       0.002f
 #define ROUGH_GYMBA_PITCH_ANGLE_STEP    0.002f
@@ -139,10 +140,8 @@ extern TaskHandle_t   RemoteTaskHandle;
 /* yaw 不做绝对角度限制：目标角可连续累加，实现 360° 及以上旋转。
  * 注意 DM6006 的 MIT 位置字段量程是 ±12.5rad，控制层会自动取最近的一圈。 */
 
-/* pitch 机械限位（度，电机协议位置乘方向后的坐标） */
-#define GYMBA_PITCH_MIN_DEG         (0.0f)
-#define GYMBA_PITCH_MAX_DEG         (20.0f)
-#define GYMBA_PITCH_TRIP_MARGIN_DEG 2.0f
+/* pitch 可整圈转，不做绝对角度限制；只限制目标领先实测的量（rad） */
+#define GYMBA_PITCH_MAX_LEAD_RAD    0.35f       /* 须大于 PITCH_DM_STALL_ANGLE(0.3)，否则卡住时堵转判据永远不成立 */
 
 /* yaw 堵转 */
 #define GYMBA_YAW_STALL_ERR_RAD     0.50f
@@ -183,8 +182,7 @@ extern TaskHandle_t   RemoteTaskHandle;
 #define SHOOT_STIR_GAP_MS           1000U
 #define SHOOT_STIR_CYCLE_GAP_MS     3000U
 
-/* ---- LOAD（S1 上=1，S2 下=3，此时云台为 FINE）：拨盘缓慢匀速向上推弹 ---- */
-#define SHOOT_LOAD_PUSH_TIME_MS     2000U       /* 推动持续时间，可调 */
+/* ---- LOAD（S1 上=1，S2 下=3，此时云台为 FINE）：保持该档位时拨盘持续匀速向上推弹 ---- */
 #define SHOOT_LOAD_SPEED_RAD_S      0.5f        /* 拨盘匀速速度（约 28.6°/s） */
 #define SHOOT_LOAD_DIRECTION_SIGN   (+1)        /* +1 在拨盘坐标里为向上推 */
 

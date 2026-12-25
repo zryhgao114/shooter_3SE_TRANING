@@ -25,6 +25,7 @@ volatile float g_data_collect_input;
 volatile uint32_t g_data_collect_elapsed_ms;
 volatile uint32_t g_data_collect_tx_errors;
 CAN_Instance_t CAN_Instance[CAN_COUNT];
+UART_HandleTypeDef huart1;
 UART_HandleTypeDef huart10;
 DWT_Type test_dwt;
 CoreDebug_Type test_coredebug;
@@ -237,6 +238,15 @@ int main()
 
     RM_StudioBoardInit();
     assert(RM_StudioIsReady() && g_rm_studio_register_failures == 0U);
+
+    const auto ignored_hello = request(false, uint8_t(tune::Command::Hello), 99);
+    for (uint8_t byte : ignored_hello)
+    {
+        *rx_byte = byte;
+        HAL_UART_RxCpltCallback(&huart1);
+    }
+    advance();
+    assert(tx_bytes.empty() && replies.empty());
 
     /* tune + monitor Hello */
     const auto tune_hello = exchange(false, uint8_t(tune::Command::Hello));

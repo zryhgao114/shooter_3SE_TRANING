@@ -10,7 +10,7 @@
  *   Shoot_Init()   上电初始化（清状态、发 DM4310 使能）
  *   Shoot_Ready()  READY：把 state.shoot_speed 写进发射结构体，摩擦轮慢速待机，拨盘释放
  *   Shoot_Push()   PUSH ：写入 PUSH 速度，摩擦轮按斜坡加速到稳定
- *   Shoot_Load()   LOAD ：摩擦轮释放，拨盘以固定低速连续向上推 SHOOT_LOAD_PUSH_TIME_MS
+ *   Shoot_Load()   LOAD ：摩擦轮释放，保持档位时拨盘以固定低速持续向上推
  *   Shoot_Block()  STOP/BLOCK：释放摩擦轮和拨盘
  *   Shoot_Run()    整体运行：1ms 调用一次，摩擦轮斜坡 + PUSH 内拨盘一格一格拨弹 + 发帧
  *
@@ -28,7 +28,7 @@ typedef struct
     uint8_t  dial_fb_lost;   /* 1：拨盘反馈超时 */
     uint8_t  dir_fault_mask; /* 转向自检故障位：bit0=左 bit1=右 bit2=上 */
     uint8_t  load_running;   /* 1：LOAD 正在按固定低速推动 */
-    uint8_t  load_done;      /* 1：LOAD 本次推动时间已到，拨盘保持最终目标 */
+    uint8_t  load_done;      /* 保留字段：LOAD 已改为持续推动，固定为 0 */
 
     float    ready_rpm;      /* READY 档摩擦轮目标（转子 rpm） */
     float    push_rpm;       /* PUSH  档摩擦轮目标（转子 rpm） */

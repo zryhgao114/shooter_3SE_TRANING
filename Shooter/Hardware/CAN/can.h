@@ -10,17 +10,20 @@
 #include "fdcan.h"
 
 /*
- * 当前硬件总线拓扑（两条总线，12.20 新接线）：
- *   CAN1 (FDCAN1, index 0, RX FIFO0) : 云台 yaw DM6006 (0x07 / 0x17)
- *                                      + 摩擦轮 DJI3508 x3 (0x200 / 0x201~0x203)
- *   CAN2 (FDCAN2, index 1, RX FIFO1) : 云台 pitch DM4310 (MIT 帧 0x06 / 反馈 0x16)
- *                                      + 拨盘 DM4310 (位置速度帧 0x108 / 反馈 0x18)
+ * 当前硬件总线拓扑（三条总线）：
+ *   CAN1 (FDCAN1, index 0, RX FIFO0, 经典 CAN 1Mbps) :
+ *        云台 yaw DM6006 (0x07 / 0x17) + 摩擦轮 DJI3508 x3 (0x200 / 0x201~0x203)
+ *   CAN2 (FDCAN2, index 1, RX FIFO1, 经典 CAN 1Mbps) :
+ *        云台 pitch DM4310 (MIT 帧 0x06 / 反馈 0x16)
+ *   CAN3 (FDCAN3, index 2, RX FIFO1, CAN-FD 1Mbps 仲裁段 + 5Mbps 数据段 BRS) :
+ *        拨盘 DM4310 (位置速度帧 0x108 / 反馈 0x18)，电机端为 FD_BRS 固件
  * 两个 DM4310 模式不同：pitch 是 MIT 模式（配置的 CAN ID=0x06，MIT 帧 ID 直接用 0x06，
  * 位域负载）；拨盘是位置速度模式（配置的 CAN ID=0x08，控制帧地址 0x100+0x08=0x108，
  * 负载 float P_des + float V_des）。两者反馈都是 MIT 位域格式，Master ID 0x16/0x18。
- * FDCAN3 不再使用。
+ * 各总线帧格式独立：CAN1/CAN2 仍发经典帧，只有 CAN3 发 FD_BRS 帧
+ * （Send_Data 按控制器区分，不因 CAN3 改成 FD 而影响 CAN1/CAN2）。
  */
-#define CAN_COUNT         2U
+#define CAN_COUNT         3U
 #define CAN_LENGTH        8U
 #define CAN_DLC           8U
 
@@ -62,5 +65,6 @@ void CAN_Tx(void);
 bool Send_Data(FDCAN_HandleTypeDef *can, uint32_t id, const uint8_t *data, uint8_t dlc, uint8_t is_extended);
 void Can1Received_infoHandle(uint32_t stdid, uint8_t adata[]);
 void Can2Received_infoHandle(uint32_t stdid, uint8_t adata[]);
+void Can3Received_infoHandle(uint32_t stdid, uint8_t adata[]);
 
 #endif

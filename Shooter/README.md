@@ -16,7 +16,7 @@
 - **任务层**：`GymbaTask`、`ShootTask` 每 1 ms 把状态翻译成具体控制；
 - **模块层**：`Gymba_state`、`Shooter_state` 维护各自的状态机、斜坡、保护和调试结构体；
 - **驱动层**：DJI3508 / DM6006 / DM4310（拨盘） / DM4310_Pitch（云台 pitch）只负责“给定目标 → 计算输出 → 打包 CAN 帧”。
-- **调试层**：`RM_StudioTask` 通过 UART1 提供参数调节和 Watch 采样；`Data_Collect` 用于直接发 CAN 帧的开环激励。
+- **调试层**：`RM_StudioTask` 通过 UART10 提供参数调节和 Watch 采样；`Data_Collect` 用于直接发 CAN 帧的开环激励。
 
 两路 CAN 的职责（12.20 新发射架接线，FDCAN3 不再使用）：
 
@@ -68,7 +68,7 @@ Shooter/
 │  ├─ CAN_Transmit/            # CAN 发送任务
 │  ├─ Gymba_task/              # 1 ms：云台执行
 │  ├─ Shoot_task/              # 1 ms：发射执行
-│  ├─ RM_Studio_task/          # 1 ms：RM Studio UART1 参数/监视
+│  ├─ RM_Studio_task/          # 1 ms：RM Studio UART10 参数/监视
 │  └─ UART_Transmit/           # 预留，任务未创建
 ├─ Core/                       # CubeMX：main、HAL、FreeRTOS、外设初始化
 ├─ Drivers/                    # STM32H7 HAL / CMSIS
@@ -109,7 +109,7 @@ Remote_Init();    // UART5 DMA + IDLE 接收
 StateInit();      // state 初值：LOCKED / STOP
 Gymba_Init();     // 云台结构体清零、DM6006 + DM4310_Pitch 使能
 Shoot_Init();     // 发射结构体清零、DM4310 拨盘使能
-RM_StudioBoardInit(); // RM Studio 参数/Watch 注册、UART1 接收
+RM_StudioBoardInit(); // RM Studio 参数/Watch 注册、UART10 接收
 
 xTaskCreate(GymbaTask, ...);
 xTaskCreate(ShootTask, ...);
@@ -143,7 +143,7 @@ vTaskDelete(NULL);
 | `RemoteTask` | 4 | 256 | 10 ms | `Remote_Update()`：掉线、解锁、双上保护 |
 | `GymbaTask` | 4 | 512 | 1 ms | 按 `rc_state` 调 `Gymba_Rough/Fine/Release`，再 `Gymba_Run()` |
 | `ShootTask` | 4 | 512 | 1 ms | 按 `rc_state + shoot_state` 调 `Shoot_Ready/Push/Load/Block`，再 `Shoot_Run()` |
-| `RM_StudioTask` | 3 | 512 | 1 ms | `RM_StudioNowUs()`, `RM_Process()`, UART1 RX 轮询 |
+| `RM_StudioTask` | 3 | 512 | 1 ms | `RM_StudioNowUs()`, `RM_Process()`, UART10/UART7 双口接收维护 |
 | `UARTTransmit` | — | 256 | — | 当前**未创建**，预留 |
 
 说明：
@@ -519,7 +519,7 @@ dm_mcV610.axf - 0 Error(s), 0 Warning(s)
 7. **遥控快照 10 ms 更新、状态机 1 ms 使用**：同一帧遥控数据会被状态机复用约 10 次，这是正常设计；掉线判定在 `Remote_Update` 里。
 8. **CAN 队列满会丢帧**：`xQueueSend(..., 0)` 不等待；发送频率过高时需要加深队列。
 9. **`GYMBA_YASK_SIZE` 拼写**：历史遗留的宏名（YASK），不影响功能，改的话注意一起改 `task_init.c`。
-10. **USB CDC 已初始化但无业务协议**：`MX_USB_DEVICE_Init()` 只把 USB 设备跑起来；RM Studio 调试走 UART1，不走 USB CDC。
+10. **USB CDC 已初始化但无业务协议**：`MX_USB_DEVICE_Init()` 只把 USB 设备跑起来；RM Studio 调试走 UART10，不走 USB CDC。
 11. **RM Studio 参数掉电保存尚未接入真实 Flash**：默认使用 RAM fallback，`Save` 不能跨掉电保持；要持久化需注册 `RM_StudioRegisterStorage()` 的真实 Flash 读写接口。
 
 ---
@@ -638,7 +638,7 @@ Pitch 目标角到达限位后，朝限位外的前馈输入清零；反向离�
 
 ### 15.1 MCU 侧连接与注册时机
 
-RM Studio 调试口是 **UART1（PA9 TX / PA10 RX），115200 8N1**；`RM_StudioTask` 以 1 ms 周期调用 `RM_Process()`，UART 接收中断把字节写入 RM Studio 软件环形缓冲区。
+RM Studio 调试口是 **UART10（PE3 TX / PE2 RX），921600 8N1**；`RM_StudioTask` 以 1 ms 周期调用 `RM_Process()`，UART 接收中断把字节写入 RM Studio 软件环形缓冲区。
 
 注册必须在 `MotorInit()` / `CANInit()` / `Remote_Init()` / `StateInit()` 之后完成，当前 `TaskInit()` 的顺序是：
 
@@ -650,7 +650,7 @@ Remote_Init();
 StateInit();
 Gymba_Init();
 Shoot_Init();
-RM_StudioBoardInit();       /* 注册 Tune/Watch，并初始化 RM Studio + UART1 RX */
+RM_StudioBoardInit();       /* 注册 Tune/Watch，并初始化 RM Studio + UART10 RX */
 
 xTaskCreate(GymbaTask, ...);
 xTaskCreate(ShootTask, ...);
@@ -718,7 +718,7 @@ RM Studio 注册表上限已调整为：
 
 ### 15.4 上位机连接步骤
 
-1. 用 USB-TTL 连接 UART1：PA9 TX / PA10 RX / GND（电平匹配），串口参数 115200 8N1；
+1. 用 USB-TTL 连接 UART10：PE3 TX / PE2 RX / GND（电平匹配），串口参数 921600 8N1；
 2. 打开 RM Studio 上位机，选择对应串口并连接；
 3. 连接后上位机发送 Hello 并读取参数/监视目录；确认没有断线；
 4. 在参数页按组名查找：
@@ -738,7 +738,7 @@ RM Studio 注册表上限已调整为：
 ### 16.1 正常控制 PID 录波
 
 1. 使用正常控制模式（`COLLECET_FLAG == 0`），执行 Rebuild 并烧录；台架上固定云台，拆下发射机构/弹丸，限制运动范围。
-2. 连接 RM Studio（UART1，115200 8N1），确认 `State.Online == 1`，并关注 `State.Protect`、`State.Armed`。
+2. 连接 RM Studio（UART10，921600 8N1），确认 `State.Online == 1`，并关注 `State.Protect`、`State.Armed`。
 3. 在未解锁状态设置本次实验的 `SAFE_ONLY` 参数：角度步长、前馈（以及需要时发射档位速度）；PID/滤波参数可以先设置一个初始值。
 4. 选择 Watch：
    - 位置环调试至少选：`Target`、`Angle`、`Error`、`PosOut`、`Rate`、`SpeedOut`；

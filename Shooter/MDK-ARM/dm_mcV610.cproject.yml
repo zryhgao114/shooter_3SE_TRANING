@@ -1,0 +1,220 @@
+project:
+  packs:
+    - pack: ARM::CMSIS@^6.4.0
+    - pack: Keil::STM32H7xx_DFP@^4.1.3
+    - pack: ARM::CMSIS-NN@^4.0.0
+    - pack: ARM::CMSIS-DSP@^1.10.1
+  setups:
+    - setup: Options for dm_mcV610
+      processor:
+        fpu: dp
+      add-path:
+        - ../Core/Inc
+        - ../USB_DEVICE/App
+        - ../USB_DEVICE/Target
+        - ../Drivers/STM32H7xx_HAL_Driver/Inc
+        - ../Drivers/STM32H7xx_HAL_Driver/Inc/Legacy
+        - ../Middlewares/Third_Party/FreeRTOS/Source/include
+        - ../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS
+        - ../Middlewares/Third_Party/FreeRTOS/Source/portable/RVDS/ARM_CM4F
+        - ../Middlewares/ST/STM32_USB_Device_Library/Core/Inc
+        - ../Middlewares/ST/STM32_USB_Device_Library/Class/CDC/Inc
+        - ../Drivers/CMSIS/Device/ST/STM32H7xx/Include
+        - ../Drivers/CMSIS/Include
+        - ../Application/BombSupply
+        - ../Application/PID
+        - ../Application/StateMachine
+        - ../Application
+        - ../Hardware/CAN
+        - ../Hardware/CBoardIMU
+        - ../Hardware/DJI3508
+        - ../Hardware/DM4310
+        - ../Hardware/DM6006
+        - ../Hardware/Remote_Control
+        - ../Hardware/UART
+        - ../Hardware
+        - ../Task/CAN_Transmit
+        - ../Task/Gymba_task
+        - ../Task/Shoot_task
+        - ../Task/Task_Decision
+        - ../Task/UART_Transmit
+        - ../Task/Remote_task
+        - ../Application/StateMachine/GymbaState
+        - ../Application/StateMachine/ShooterState
+        - ../rm-studio-mcu-master/include
+        - ../rm-studio-mcu-master/src
+        - ../Task/RM_Studio_task
+        - ../Application/RM_Studio
+        - ../Data_Collect
+        - ../Application/Safety
+      debug: "on"
+      define:
+        - USE_HAL_DRIVER
+        - STM32H723xx
+      misc:
+        - C:
+            - -std=c99
+          C-CPP:
+            - -fno-rtti
+            - -funsigned-char
+            - -fshort-enums
+            - -fshort-wchar
+            - -ffunction-sections
+            - -Wno-packed
+            - -Wno-missing-variable-declarations
+            - -Wno-missing-prototypes
+            - -Wno-missing-noreturn
+            - -Wno-sign-conversion
+            - -Wno-nonportable-include-path
+            - -Wno-reserved-id-macro
+            - -Wno-unused-macros
+            - -Wno-documentation-unknown-command
+            - -Wno-documentation
+            - -Wno-license-management
+            - -Wno-parentheses-equality
+          CPP:
+            - -xc++
+            - -std=c++17
+            - -fno-exceptions
+          ASM:
+            - -masm=auto
+          Link:
+            - --map
+            - --load_addr_map_info
+            - --xref
+            - --callgraph
+            - --symbols
+            - --info sizes
+            - --info totals
+            - --info unused
+            - --info veneers
+            - --strict
+            - --summary_stderr
+            - --info summarysizes
+  linker:
+    - script: dm_mcV610_dm_mcV610.sct
+  groups:
+    - group: Application/MDK-ARM
+      files:
+        - file: startup_stm32h723xx.s
+    - group: Application/User/Core
+      files:
+        - file: ../Core/Src/main.c
+        - file: ../Core/Src/gpio.c
+        - file: ../Core/Src/freertos.c
+        - file: ../Core/Src/adc.c
+        - file: ../Core/Src/dma.c
+        - file: ../Core/Src/fdcan.c
+        - file: ../Core/Src/spi.c
+        - file: ../Core/Src/tim.c
+        - file: ../Core/Src/usart.c
+        - file: ../Core/Src/stm32h7xx_it.c
+        - file: ../Core/Src/stm32h7xx_hal_msp.c
+        - file: ../Core/Src/stm32h7xx_hal_timebase_tim.c
+    - group: Application/User/USB_DEVICE/App
+      files:
+        - file: ../USB_DEVICE/App/usb_device.c
+        - file: ../USB_DEVICE/App/usbd_desc.c
+        - file: ../USB_DEVICE/App/usbd_cdc_if.c
+    - group: Application/User/USB_DEVICE/Target
+      files:
+        - file: ../USB_DEVICE/Target/usbd_conf.c
+    - group: Drivers/STM32H7xx_HAL_Driver
+      files:
+        - file: ../Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_tim.c
+        - file: ../Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_tim_ex.c
+        - file: ../Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_pcd.c
+        - file: ../Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_pcd_ex.c
+        - file: ../Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_ll_usb.c
+        - file: ../Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_rcc.c
+        - file: ../Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_rcc_ex.c
+        - file: ../Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_flash.c
+        - file: ../Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_flash_ex.c
+        - file: ../Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_gpio.c
+        - file: ../Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_hsem.c
+        - file: ../Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_dma.c
+        - file: ../Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_dma_ex.c
+        - file: ../Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_mdma.c
+        - file: ../Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_pwr.c
+        - file: ../Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_pwr_ex.c
+        - file: ../Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_cortex.c
+        - file: ../Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal.c
+        - file: ../Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_i2c.c
+        - file: ../Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_i2c_ex.c
+        - file: ../Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_exti.c
+        - file: ../Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_adc.c
+        - file: ../Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_adc_ex.c
+        - file: ../Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_fdcan.c
+        - file: ../Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_spi.c
+        - file: ../Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_spi_ex.c
+        - file: ../Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_uart.c
+        - file: ../Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_uart_ex.c
+    - group: Drivers/CMSIS
+      files:
+        - file: ../Core/Src/system_stm32h7xx.c
+    - group: Middlewares/FreeRTOS
+      files:
+        - file: ../Middlewares/Third_Party/FreeRTOS/Source/croutine.c
+        - file: ../Middlewares/Third_Party/FreeRTOS/Source/event_groups.c
+        - file: ../Middlewares/Third_Party/FreeRTOS/Source/list.c
+        - file: ../Middlewares/Third_Party/FreeRTOS/Source/queue.c
+        - file: ../Middlewares/Third_Party/FreeRTOS/Source/stream_buffer.c
+        - file: ../Middlewares/Third_Party/FreeRTOS/Source/tasks.c
+        - file: ../Middlewares/Third_Party/FreeRTOS/Source/timers.c
+        - file: ../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS/cmsis_os.c
+        - file: ../Middlewares/Third_Party/FreeRTOS/Source/portable/MemMang/heap_4.c
+        - file: ../Middlewares/Third_Party/FreeRTOS/Source/portable/RVDS/ARM_CM4F/port.c
+    - group: Middlewares/USB_Device_Library
+      files:
+        - file: ../Middlewares/ST/STM32_USB_Device_Library/Core/Src/usbd_core.c
+        - file: ../Middlewares/ST/STM32_USB_Device_Library/Core/Src/usbd_ctlreq.c
+        - file: ../Middlewares/ST/STM32_USB_Device_Library/Core/Src/usbd_ioreq.c
+        - file: ../Middlewares/ST/STM32_USB_Device_Library/Class/CDC/Src/usbd_cdc.c
+    - group: Application
+      files:
+        - file: ../Application/BombSupply/Bombsupply.c
+        - file: ../Application/PID/PID.c
+        - file: ../Application/StateMachine/statemachine.c
+        - file: ../Application/StateMachine/GymbaState/Gymba_state.c
+        - file: ../Application/StateMachine/ShooterState/Shooter_state.c
+        - file: ../Application/Safety/safety.c
+        - file: ../Application/RM_Studio/RM_Studio.cpp
+    - group: Hardware
+      files:
+        - file: ../Hardware/CAN/can.c
+        - file: ../Hardware/CBoardIMU/IMU.c
+        - file: ../Hardware/DJI3508/DJI3508.c
+        - file: ../Hardware/DM4310/DM4310.c
+        - file: ../Hardware/DM6006/DM6006.c
+        - file: ../Hardware/DM4310/DM4310_pitch.c
+        - file: ../Hardware/Remote_Control/Remote_Control.c
+        - file: ../Hardware/UART/uart.c
+        - file: ../Hardware/motor_init.c
+    - group: Task
+      files:
+        - file: ../Task/CAN_Transmit/can_transmit.c
+        - file: ../Task/Gymba_task/gymba_task.c
+        - file: ../Task/Shoot_task/shoot_task.c
+        - file: ../Task/Task_Decision/task_decision.c
+        - file: ../Task/UART_Transmit/uart_transmit.c
+        - file: ../Task/task_init.c
+        - file: ../Task/Remote_task/Remote_task.c
+        - file: ../Task/RM_Studio_task/RM_studio_task.c
+    - group: RM_Studio
+      files:
+        - file: ../rm-studio-mcu-master/examples/stm32_port_template/rm_studio_port_skeleton.cpp
+        - file: ../rm-studio-mcu-master/src/tune/config_store.cpp
+        - file: ../rm-studio-mcu-master/src/tune/crc.cpp
+        - file: ../rm-studio-mcu-master/src/tune/frame.cpp
+        - file: ../rm-studio-mcu-master/src/tune/registry.cpp
+        - file: ../rm-studio-mcu-master/src/tune/service.cpp
+        - file: ../rm-studio-mcu-master/src/monitor_frame.cpp
+        - file: ../rm-studio-mcu-master/src/monitor_service.cpp
+        - file: ../rm-studio-mcu-master/src/studio_runtime.cpp
+        - file: ../rm-studio-mcu-master/src/trace.cpp
+        - file: ../rm-studio-mcu-master/src/watch.cpp
+    - group: Data_Collect
+      files:
+        - file: ../Data_Collect/Data_Collect.c
+  components:
+    - component: ARM::CMSIS:CORE

@@ -103,7 +103,7 @@ void MX_FDCAN2_Init(void)
   hfdcan2.Init.DataTimeSeg1 = 1;
   hfdcan2.Init.DataTimeSeg2 = 1;
   hfdcan2.Init.MessageRAMOffset = 0x406;
-  /* 新接线 CAN2 有 2 个标准过滤器：pitch 反馈 0x16 + 拨盘 0x18 */
+  /* CAN2 只剩 pitch 反馈 0x16（拨盘已迁移到 FDCAN3）；仍分配 2 个滤波器槽位，RAM 布局不变 */
   hfdcan2.Init.StdFiltersNbr = 2;
   hfdcan2.Init.ExtFiltersNbr = 0;
   hfdcan2.Init.RxFifo0ElmtsNbr = 0;
@@ -138,9 +138,16 @@ void MX_FDCAN3_Init(void)
 
   /* USER CODE END FDCAN3_Init 1 */
   hfdcan3.Instance = FDCAN3;
-  hfdcan3.Init.FrameFormat = FDCAN_FRAME_CLASSIC;
+  /* FDCAN3：拨盘 DM4310 专用 CAN-FD 总线（电机端 FD_BRS 固件，1Mbps/5Mbps）。
+   * 内核时钟 = HSE 24MHz -> PLL1(M=2,N=40) VCO 480MHz -> PLL1Q /4 = 120MHz（见 main.c）。
+   * 仲裁段 1Mbps：tq = 3/120MHz = 25ns，位 = (1+29+10)tq = 40 x 25ns = 1us，SJW = 1tq。
+   * 数据段 5Mbps：tq = 1/120MHz = 8.33ns，位 = (1+17+6)tq = 24 x 8.33ns = 200ns，SJW = 3tq。
+   * 与电机端确认参数一致（FD_BRS + 3/29/10 + 1/17/6/SJW3）。 */
+  hfdcan3.Init.FrameFormat = FDCAN_FRAME_FD_BRS;
   hfdcan3.Init.Mode = FDCAN_MODE_NORMAL;
-  hfdcan3.Init.AutoRetransmission = ENABLE;
+  /* 与 dm_mcV610.ioc 一致：拨盘帧 1ms 周期刷新，无 ACK 时直接丢弃，
+   * 不在 TX FIFO 里无限重发积压旧帧（ACK 错误仍会累计 TEC，bus-off 检测不受影响） */
+  hfdcan3.Init.AutoRetransmission = DISABLE;
   hfdcan3.Init.TransmitPause = DISABLE;
   hfdcan3.Init.ProtocolException = DISABLE;
   hfdcan3.Init.NominalPrescaler = 3;
@@ -148,9 +155,9 @@ void MX_FDCAN3_Init(void)
   hfdcan3.Init.NominalTimeSeg1 = 29;
   hfdcan3.Init.NominalTimeSeg2 = 10;
   hfdcan3.Init.DataPrescaler = 1;
-  hfdcan3.Init.DataSyncJumpWidth = 1;
-  hfdcan3.Init.DataTimeSeg1 = 1;
-  hfdcan3.Init.DataTimeSeg2 = 1;
+  hfdcan3.Init.DataSyncJumpWidth = 3;
+  hfdcan3.Init.DataTimeSeg1 = 17;
+  hfdcan3.Init.DataTimeSeg2 = 6;
   hfdcan3.Init.MessageRAMOffset = 0x812;
   hfdcan3.Init.StdFiltersNbr = 2;
   hfdcan3.Init.ExtFiltersNbr = 0;
@@ -292,10 +299,11 @@ void HAL_FDCAN_MspInit(FDCAN_HandleTypeDef* fdcanHandle)
     PD12     ------> FDCAN3_RX
     PD13     ------> FDCAN3_TX
     */
+    /* CAN-FD 数据段 5Mbps（200ns 位时间）需要快沿，TX 引脚 slew 用最高档 */
     GPIO_InitStruct.Pin = GPIO_PIN_12|GPIO_PIN_13;
     GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
     GPIO_InitStruct.Pull = GPIO_NOPULL;
-    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
     GPIO_InitStruct.Alternate = GPIO_AF5_FDCAN3;
     HAL_GPIO_Init(GPIOD, &GPIO_InitStruct);
 

@@ -5,6 +5,7 @@
 #include "PID.h"
 #include "FreeRTOS.h"
 #include "system.h"
+#include "safety.h"
 
 /*
  * 云台 pitch 驱动：DM4310，MIT 模式，FDCAN2。
@@ -63,6 +64,7 @@ void DM4310_PitchInit(void)
              GIMBAL_PITCH_SPEED_KP, GIMBAL_PITCH_SPEED_KI, GIMBAL_PITCH_SPEED_KD,
              GIMBAL_PITCH_SPEED_OUT_MAX, GIMBAL_PITCH_SPEED_INT_MAX,
              GIMBAL_PITCH_SPEED_FILTER_PARAM);
+    DM4310_Pitch.speedPID->integral_sep = GIMBAL_PITCH_SPEED_I_SEP;
 
     DM4310_Pitch.targetangle = 0.0f;
     DM4310_Pitch.targetrotationrate = 0.0f;
@@ -78,7 +80,7 @@ void DM4310_PitchInit(void)
  *   data[4..5]   : 力矩 (12bit, ±T_MAX)
  *   data[6]      : MOS温度
  *   data[7]      : 转子温度
- * realangle 使用电机协议位置乘方向（rad）；目标/限位使用同一坐标系。
+ * realangle 使用电机协议位置减固定零位、折算到 ±π 后乘方向（rad）；目标使用同一坐标系。
  */
 void DM4310_PitchParaHandle(motor_t *mot, uint8_t adata[])
 {
@@ -101,7 +103,7 @@ void DM4310_PitchParaHandle(motor_t *mot, uint8_t adata[])
     float vel = uint_to_float(vel_raw, PITCH_DM_V_MIN, PITCH_DM_V_MAX, 12);
     float tor = uint_to_float(tor_raw, PITCH_DM_T_MIN, PITCH_DM_T_MAX, 12);
 
-    mot->realangle = pos * (float)mot->dir;
+    mot->realangle = wrap_pi(pos - GIMBAL_PITCH_ZERO_RAD) * (float)mot->dir;
     mot->realrotationrate = vel * (float)mot->dir;
     mot->feedback.Current = (int16_t)(tor * 100.0f);
 }
@@ -137,7 +139,8 @@ void DM4310_PitchControl(void)
     mot->out = (int16_t)(target_torque * 100.0f);
 
     //4. 打包 MIT 帧
-    uint16_t pos_tmp = float_to_uint(pos_target * (float)mot->dir, PITCH_DM_P_MIN, PITCH_DM_P_MAX, 16);
+    uint16_t pos_tmp = float_to_uint(pos_target * (float)mot->dir + GIMBAL_PITCH_ZERO_RAD,
+                                     PITCH_DM_P_MIN, PITCH_DM_P_MAX, 16);
     uint16_t vel_tmp = float_to_uint(target_speed * (float)mot->dir, PITCH_DM_V_MIN, PITCH_DM_V_MAX, 12);
     uint16_t kp_tmp  = float_to_uint(0.0f, PITCH_DM_KP_MIN, PITCH_DM_KP_MAX, 12);
     uint16_t kd_tmp  = float_to_uint(0.0f, PITCH_DM_KD_MIN, PITCH_DM_KD_MAX, 12);
@@ -210,7 +213,8 @@ void DM4310_PitchSend(QueueHandle_t can_tx_queue)
 {
     if (can_tx_queue == NULL) return;
 
-    (void)xQueueSend(can_tx_queue, &DM4310_Pitch.can_txframe, 0U);
+    Safety_ReportCanQueueTx(GIMBAL_PITCH_CAN_INDEX,
+                            xQueueSend(can_tx_queue, &DM4310_Pitch.can_txframe, 0U) == pdPASS);
 }
 
 /*
@@ -218,13 +222,27 @@ void DM4310_PitchSend(QueueHandle_t can_tx_queue)
  *   疯转：实际转速超过"位置环最大指令转速的 1.5 倍"（以电机最高转速为上限），
  *         并持续 PITCH_DM_OVER_CNT 个周期。
  *   堵转：位置误差大、转速≈0、力矩指令饱和三者同时成立，并持续 PITCH_DM_STALL_CNT 个周期。
- *   任一故障成立即置 protect=1；故障消失并持续 PITCH_DM_RECOVER_CNT 后自动解除。
+ *   任一故障成立即置 protect=1 并锁存到 Safety（全车域），不再自动解除。
+ *   堵转必须同时有 >=17° 的位置误差；目标领先量上限高于该阈值，
+ *   因此受阻时仍可触发保护，正常小误差重力保持不会被当成堵转。
+ *   带重力负载慢速上抬时误差/低速/力矩饱和也会同时成立，所以计时期间
+ *   角度只要前进超过 PITCH_DM_STALL_PROGRESS_RAD 就重新计时，只有真正不动才锁存。
  *   按 1ms 周期调用，计数单位即 ms。
  */
 static uint16_t pitch_over_cnt;        //疯转持续计数
 static uint16_t pitch_stall_cnt;       //堵转持续计数
-static uint16_t pitch_recover_cnt;     //恢复持续计数
+static float    pitch_stall_anchor;    //开始累计堵转时的实测角
 static uint32_t pitch_last_frame;      //上一帧反馈计数，用来判断反馈是否更新
+
+bool DM4310_PitchOverspeedPending(void)
+{
+    return pitch_over_cnt != 0U;
+}
+
+bool DM4310_PitchStallPending(void)
+{
+    return pitch_stall_cnt != 0U;
+}
 
 void DM4310_PitchJudge(void)
 {
@@ -267,25 +285,26 @@ void DM4310_PitchJudge(void)
         && (angle_err >= PITCH_DM_STALL_ANGLE)
         && (torque_cmd >= PITCH_DM_STALL_TORQUE))
     {
+        if (pitch_stall_cnt == 0U ||
+            fabsf(wrap_pi(mot->realangle - pitch_stall_anchor)) > PITCH_DM_STALL_PROGRESS_RAD)
+        {
+            pitch_stall_anchor = mot->realangle;
+            pitch_stall_cnt = 0U;
+        }
         if (pitch_stall_cnt < PITCH_DM_STALL_CNT) pitch_stall_cnt++;
     }
     else
     {
         pitch_stall_cnt = 0U;
     }
-    if ((pitch_over_cnt >= PITCH_DM_OVER_CNT) || (pitch_stall_cnt >= PITCH_DM_STALL_CNT))
+    if (pitch_over_cnt >= PITCH_DM_OVER_CNT)
     {
         mot->protect = 1U;
-        pitch_recover_cnt = 0U;
+        Safety_Latch(SAFETY_DETAIL_PITCH_OVERSPEED);
     }
-    else if (mot->protect != 0U)
+    if (pitch_stall_cnt >= PITCH_DM_STALL_CNT)
     {
-        //故障消失并持续一段时间才解除，滤掉抖动
-        if (pitch_recover_cnt < PITCH_DM_RECOVER_CNT) pitch_recover_cnt++;
-        if (pitch_recover_cnt >= PITCH_DM_RECOVER_CNT)
-        {
-            mot->protect = 0U;
-            pitch_recover_cnt = 0U;
-        }
+        mot->protect = 1U;
+        Safety_Latch(SAFETY_DETAIL_PITCH_STALL);
     }
 }

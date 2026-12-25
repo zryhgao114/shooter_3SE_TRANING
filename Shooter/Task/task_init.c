@@ -14,6 +14,16 @@
 #include "RM_studio_task.h"
 #include "RM_Studio.h"
 #include "Data_Collect.h"
+#include "safety.h"
+
+/*
+ * USB CDC 默认关闭：本板上 OTG_HS 内核软复位 (GRSTCTL.CSRST) 不能完成，
+ * HAL_PCD_Init 失败会进入 Error_Handler，导致后续所有任务都无法创建。
+ * 应用代码没有使用 CDC，RM Studio 走 UART10/UART7。需要 USB 时定义为 1。
+ */
+#ifndef ENABLE_USB_CDC
+#define ENABLE_USB_CDC 0
+#endif
 
 /* 任务句柄（与 system.h 中的 extern 声明一一对应） */
 TaskHandle_t GymbaTaskHandle       = NULL;
@@ -33,8 +43,11 @@ void TaskInit(void const *argument)
     (void)argument;
 
     #if COLLECET_FLAG == 0
+#if ENABLE_USB_CDC
     MX_USB_DEVICE_Init();
+#endif
     MotorInit();
+    Safety_Init();
     CANInit();
     Remote_Init();
     StateInit();
@@ -50,7 +63,9 @@ void TaskInit(void const *argument)
     (void)xTaskCreate(RM_StudioTask,   "RM_StudioTask_",  RM_STUDIOTASK_SIZE,      NULL, RM_STUDIOTASK_PRIORITY,    &RM_StudioTaskHandle);
 
     #elif COLLECET_FLAG == 1
+#if ENABLE_USB_CDC
     MX_USB_DEVICE_Init();
+#endif
     CANInit();
     RM_StudioBoardInit();
     if (!DataCollect_Init())

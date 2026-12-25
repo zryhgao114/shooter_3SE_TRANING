@@ -34,8 +34,7 @@
 //安全参数——>防堵转
 #define DJI3508_STALL_CURRENT   8000.0f     //电流指令阈值(满量程 ±16000 的一半)
 #define DJI3508_STALL_SPEED     5.0f        //rad/s，低于此值视为转子不转
-#define DJI3508_STALL_CNT       150U        //持续 150ms 判定堵转
-#define DJI3508_RECOVER_CNT     300U        //故障消失 300ms 后解除
+#define DJI3508_STALL_CNT       150U        //持续 150ms 判定堵转（锁存，不自动解除）
 
 extern motor_t DJI3508[3];
 
@@ -45,5 +44,7 @@ void DJI3508Control(void);
 void DJI3508Send(QueueHandle_t can_tx_queue);
 void DJI3508Release(void);
 void DJI3508_Judge(void);
+/* 堵转判据当前是否仍在累计（复位复核用） */
+bool DJI3508_StallPending(int idx);
 
 #endif

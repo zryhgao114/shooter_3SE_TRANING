@@ -11,10 +11,22 @@
 #include "DJI3508.h"
 #include "DM4310.h"
 #include "DM6006.h"
+#include "safety.h"
 
 /* ---------------- fake FDCAN HAL ---------------- */
 FDCAN_HandleTypeDef hfdcan1;
 FDCAN_HandleTypeDef hfdcan2;
+FDCAN_HandleTypeDef hfdcan3;
+static FDCAN_TxHeaderTypeDef last_tx_header;
+static HAL_StatusTypeDef tx_result = HAL_OK;
+static uint32_t bus_off[CAN_COUNT];
+static int abort_calls;
+static int start_h3, notify_h3, wm_h3, global_h3;
+static FDCAN_HandleTypeDef *last_tx_bus;
+static CAN_TxFrame_t queued_tx;
+static QueueHandle_t pending_queue;
+RC_Ctrl_t rc_ctrl;
+void Remote_Get(RC_Ctrl_t *out) { *out = rc_ctrl; }
 
 typedef struct { FDCAN_HandleTypeDef *h; FDCAN_FilterTypeDef f; } FilterRec;
 static FilterRec filters[16];
@@ -38,6 +50,8 @@ static void reset_hal(void)
     wm_h1 = wm_h2 = global_h1 = global_h2 = tx_calls = 0;
     memset(&hfdcan1, 0, sizeof(hfdcan1));
     memset(&hfdcan2, 0, sizeof(hfdcan2));
+    memset(&hfdcan3, 0, sizeof(hfdcan3));
+    start_h3 = notify_h3 = wm_h3 = global_h3 = abort_calls = 0;
 }
 
 void HAL_NVIC_SetPriority(int irq, uint32_t pre, uint32_t sub) { (void)irq; (void)pre; (void)sub; }
@@ -46,14 +60,23 @@ HAL_StatusTypeDef HAL_FDCAN_Start(FDCAN_HandleTypeDef *h)
 {
     if (h == &hfdcan1) ++start_h1;
     else if (h == &hfdcan2) ++start_h2;
+    else if (h == &hfdcan3) ++start_h3;
     return HAL_OK;
 }
 HAL_StatusTypeDef HAL_FDCAN_Stop(FDCAN_HandleTypeDef *h) { (void)h; ++stop_calls; return HAL_OK; }
+HAL_StatusTypeDef HAL_FDCAN_AbortTxRequest(FDCAN_HandleTypeDef *h, uint32_t buffers)
+{
+    (void)h;
+    assert(buffers == 0xFFFFFFFFU);
+    ++abort_calls;
+    return HAL_OK;
+}
 HAL_StatusTypeDef HAL_FDCAN_ActivateNotification(FDCAN_HandleTypeDef *h, uint32_t it, uint32_t buf)
 {
     (void)buf;
     if (h == &hfdcan1 && it == FDCAN_IT_RX_FIFO0_NEW_MESSAGE) ++notify_h1;
     if (h == &hfdcan2 && it == FDCAN_IT_RX_FIFO1_NEW_MESSAGE) ++notify_h2;
+    if (h == &hfdcan3 && it == FDCAN_IT_RX_FIFO1_NEW_MESSAGE) ++notify_h3;
     return HAL_OK;
 }
 HAL_StatusTypeDef HAL_FDCAN_ConfigFilter(FDCAN_HandleTypeDef *h, FDCAN_FilterTypeDef *f)
@@ -69,19 +92,21 @@ HAL_StatusTypeDef HAL_FDCAN_ConfigFifoWatermark(FDCAN_HandleTypeDef *h, uint32_t
     (void)wm;
     if (h == &hfdcan1 && fifo == FDCAN_CFG_RX_FIFO0) ++wm_h1;
     if (h == &hfdcan2 && fifo == FDCAN_CFG_RX_FIFO1) ++wm_h2;
+    if (h == &hfdcan3 && fifo == FDCAN_CFG_RX_FIFO1) ++wm_h3;
     return HAL_OK;
 }
 HAL_StatusTypeDef HAL_FDCAN_ConfigGlobalFilter(FDCAN_HandleTypeDef *h, uint32_t a, uint32_t b, uint32_t c, uint32_t d)
 {
-    (void)a; (void)b; (void)c; (void)d;
+    assert(a == (h == &hfdcan2 ? FDCAN_ACCEPT_IN_RX_FIFO1 : FDCAN_REJECT));
+    assert(b == FDCAN_REJECT && c == FDCAN_REJECT_REMOTE && d == FDCAN_REJECT_REMOTE);
     if (h == &hfdcan1) ++global_h1;
     if (h == &hfdcan2) ++global_h2;
+    if (h == &hfdcan3) ++global_h3;
     return HAL_OK;
 }
 HAL_StatusTypeDef HAL_FDCAN_GetProtocolStatus(FDCAN_HandleTypeDef *h, FDCAN_ProtocolStatusTypeDef *s)
 {
-    (void)h;
-    s->BusOff = 0U;
+    s->BusOff = bus_off[h == &hfdcan1 ? 0 : h == &hfdcan2 ? 1 : 2];
     return HAL_OK;
 }
 HAL_StatusTypeDef HAL_FDCAN_GetRxMessage(FDCAN_HandleTypeDef *h, uint32_t fifo, FDCAN_RxHeaderTypeDef *hdr, uint8_t *data)
@@ -104,9 +129,11 @@ HAL_StatusTypeDef HAL_FDCAN_GetRxMessage(FDCAN_HandleTypeDef *h, uint32_t fifo, 
 }
 HAL_StatusTypeDef HAL_FDCAN_AddMessageToTxFifoQ(FDCAN_HandleTypeDef *h, FDCAN_TxHeaderTypeDef *hdr, uint8_t *data)
 {
-    (void)h; (void)hdr; (void)data;
+    (void)data;
+    last_tx_bus = h;
+    last_tx_header = *hdr;
     ++tx_calls;
-    return HAL_OK;
+    return tx_result;
 }
 
 /* FreeRTOS queue stubs */
@@ -121,18 +148,24 @@ QueueSetHandle_t xQueueCreateSet(UBaseType_t len) { (void)len; return (QueueSetH
 BaseType_t xQueueAddToSet(QueueHandle_t q, QueueSetHandle_t set) { (void)q; (void)set; return pdPASS; }
 BaseType_t xQueueSend(QueueHandle_t q, const void *item, TickType_t wait)
 {
-    (void)q; (void)item; (void)wait;
+    (void)wait;
+    assert(pending_queue == NULL);
+    pending_queue = q;
+    queued_tx = *(const CAN_TxFrame_t *)item;
     return pdPASS;
 }
 BaseType_t xQueueReceive(QueueHandle_t q, void *item, TickType_t wait)
 {
-    (void)q; (void)item; (void)wait;
-    return pdFALSE;
+    (void)wait;
+    if (q != pending_queue || pending_queue == NULL) return pdFALSE;
+    *(CAN_TxFrame_t *)item = queued_tx;
+    pending_queue = NULL;
+    return pdPASS;
 }
 QueueSetMemberHandle_t xQueueSelectFromSet(QueueSetHandle_t set, TickType_t wait)
 {
     (void)set; (void)wait;
-    return NULL;
+    return pending_queue;
 }
 TickType_t xTaskGetTickCount(void) { return 0U; }
 
@@ -183,21 +216,25 @@ int main(void)
 {
     /* ---------------- CANInit: topology + filters ---------------- */
     MotorInit();
+    Safety_Init();
     reset_hal();
     CANInit();
 
     assert(g_can_start_error == 0U);
-    assert(start_h1 == 1 && start_h2 == 1);
-    assert(notify_h1 == 1 && notify_h2 == 1);
-    assert(wm_h1 == 1 && wm_h2 == 1);
-    assert(global_h1 == 1 && global_h2 == 1);
+    assert(start_h1 == 1 && start_h2 == 1 && start_h3 == 1);
+    assert(notify_h1 == 1 && notify_h2 == 1 && notify_h3 == 1);
+    assert(wm_h1 == 1 && wm_h2 == 1 && wm_h3 == 1);
+    assert(global_h1 == 1 && global_h2 == 1 && global_h3 == 1);
     assert(stop_calls == 0);
     assert(CAN_Instance[0].can == &hfdcan1 && CAN_Instance[0].rx_fifo == FDCAN_RX_FIFO0);
     assert(CAN_Instance[1].can == &hfdcan2 && CAN_Instance[1].rx_fifo == FDCAN_RX_FIFO1);
     assert(CAN_Instance[0].tx_queue != CAN_Instance[1].tx_queue);
+    assert(CAN_Instance[2].can == &hfdcan3 && CAN_Instance[2].rx_fifo == FDCAN_RX_FIFO1);
+    assert(CAN_Instance[2].tx_queue != CAN_Instance[0].tx_queue);
+    assert(CAN_Instance[2].tx_queue != CAN_Instance[1].tx_queue);
 
     /* topology: CAN1 = yaw 0x17 + friction 0x200/mask 0x700 (FIFO0)
-     *           CAN2 = pitch 0x16 + dial 0x18 (FIFO1) */
+     *           CAN2 = pitch 0x16; CAN3 = dial 0x18 (FIFO1) */
     assert(filter_n == 4);
     int f_yaw = -1, f_fric = -1, f_pitch = -1, f_dial = -1;
     for (int i = 0; i < filter_n; ++i)
@@ -212,10 +249,9 @@ int main(void)
         }
         else
         {
-            assert(r->h == &hfdcan2);
             assert(r->f.FilterConfig == FDCAN_FILTER_TO_RXFIFO1);
-            if (r->f.FilterID1 == GIMBAL_PITCH_FEEDBACK_ID) f_pitch = i;
-            if (r->f.FilterID1 == DIAL_FEEDBACK_ID) f_dial = i;
+            if (r->h == &hfdcan2 && r->f.FilterID1 == GIMBAL_PITCH_FEEDBACK_ID) f_pitch = i;
+            if (r->h == &hfdcan3 && r->f.FilterID1 == DIAL_FEEDBACK_ID) f_dial = i;
         }
     }
     assert(f_yaw >= 0 && f_fric >= 0 && f_pitch >= 0 && f_dial >= 0);
@@ -276,14 +312,18 @@ int main(void)
     Can1Received_infoHandle(GIMBAL_PITCH_FEEDBACK_ID, frame);
     assert(DM4310_Pitch.feedback.FrameCounter == 0U);
 
-    /* ---------------- RX FIFO1 (CAN2): pitch + dial ---------------- */
+    /* ---------------- RX FIFO1: CAN2 pitch, CAN3 dial ---------------- */
     dm_fb((uint8_t)(GIMBAL_PITCH_MOTOR_ID & 0x0FU), PITCH_DM_P_MAX, 0.5f, 1.0f, frame);
     push_rx(&hfdcan2, FDCAN_RX_FIFO1, GIMBAL_PITCH_FEEDBACK_ID, frame);
     dm_fb((uint8_t)(DIAL_MOTOR_ID & 0x0FU), DIAL_P_MAX, -0.4f, 0.0f, frame);
-    push_rx(&hfdcan2, FDCAN_RX_FIFO1, DIAL_FEEDBACK_ID, frame);
+    push_rx(&hfdcan3, FDCAN_RX_FIFO1, DIAL_FEEDBACK_ID, frame);
     HAL_FDCAN_RxFifo1Callback(&hfdcan1, FDCAN_IT_RX_FIFO1_NEW_MESSAGE);  /* wrong controller */
     assert(rxq_n == 2);
     HAL_FDCAN_RxFifo1Callback(&hfdcan2, FDCAN_IT_RX_FIFO1_NEW_MESSAGE);
+    assert(rxq_n == 1 && DM4310.feedback.FrameCounter == 0U);
+    HAL_FDCAN_RxFifo1Callback(&hfdcan3, 0U);
+    assert(rxq_n == 1);
+    HAL_FDCAN_RxFifo1Callback(&hfdcan3, FDCAN_IT_RX_FIFO1_NEW_MESSAGE);
     assert(rxq_n == 0);
     assert(DM4310_Pitch.feedback.FrameCounter == 1U);
     near(DM4310_Pitch.realangle, 0.5f, 0.001f);
@@ -295,6 +335,8 @@ int main(void)
     /* id from the other bus must not be routed */
     dm_fb((uint8_t)(DIAL_MOTOR_ID & 0x0FU), DIAL_P_MAX, 0.7f, 0.0f, frame);
     Can1Received_infoHandle(DIAL_FEEDBACK_ID, frame);
+    Can2Received_infoHandle(DIAL_FEEDBACK_ID, frame);
+    Can3Received_infoHandle(GIMBAL_PITCH_FEEDBACK_ID, frame);
     assert(DM4310.feedback.FrameCounter == 1U);
     dm_fb(0x07U, 12.5f, 0.7f, 0.0f, frame);
     Can2Received_infoHandle(GIMBAL_YAW_FEEDBACK_ID, frame);
@@ -305,7 +347,7 @@ int main(void)
     Can2Received_infoHandle(GIMBAL_PITCH_FEEDBACK_ID, frame);
     assert(DM4310_Pitch.feedback.FrameCounter == 2U);
     dm_fb(0x02U, DIAL_P_MAX, 0.7f, 0.0f, frame);
-    Can2Received_infoHandle(DIAL_FEEDBACK_ID, frame);
+    Can3Received_infoHandle(DIAL_FEEDBACK_ID, frame);
     assert(DM4310.feedback.FrameCounter == 2U);
 
     /* Master ID 不是 0x16 时兜底：反馈字节低 4 位是电机 ID(6) 的未知 ID 认领为 pitch */
@@ -329,27 +371,71 @@ int main(void)
         push_rx(&hfdcan2, FDCAN_RX_FIFO1, GIMBAL_PITCH_FEEDBACK_ID, frame);
         rxq[rxq_n - 1].length = length;
         dm_fb((uint8_t)(DIAL_MOTOR_ID & 0x0FU), DIAL_P_MAX, 0.2f, 0.0f, frame);
-        push_rx(&hfdcan2, FDCAN_RX_FIFO1, DIAL_FEEDBACK_ID, frame);
+        push_rx(&hfdcan3, FDCAN_RX_FIFO1, DIAL_FEEDBACK_ID, frame);
         rxq[rxq_n - 1].length = length;
     }
     dm_fb((uint8_t)(GIMBAL_PITCH_MOTOR_ID & 0x0FU), PITCH_DM_P_MAX, 0.2f, 0.0f, frame);
     push_rx(&hfdcan2, FDCAN_RX_FIFO1, GIMBAL_PITCH_FEEDBACK_ID, frame);
     rxq[rxq_n - 1].type = FDCAN_REMOTE_FRAME;
     dm_fb((uint8_t)(DIAL_MOTOR_ID & 0x0FU), DIAL_P_MAX, 0.2f, 0.0f, frame);
-    push_rx(&hfdcan2, FDCAN_RX_FIFO1, DIAL_FEEDBACK_ID, frame);
+    push_rx(&hfdcan3, FDCAN_RX_FIFO1, DIAL_FEEDBACK_ID, frame);
     rxq[rxq_n - 1].type = FDCAN_REMOTE_FRAME;
     HAL_FDCAN_RxFifo1Callback(&hfdcan2, FDCAN_IT_RX_FIFO1_NEW_MESSAGE);
+    HAL_FDCAN_RxFifo1Callback(&hfdcan3, FDCAN_IT_RX_FIFO1_NEW_MESSAGE);
     assert(DM4310_Pitch.feedback.FrameCounter == pitch_count);
     assert(DM4310.feedback.FrameCounter == dial_count);
 
     dm_fb((uint8_t)(GIMBAL_PITCH_MOTOR_ID & 0x0FU), PITCH_DM_P_MAX, 0.2f, 0.0f, frame);
     push_rx(&hfdcan2, FDCAN_RX_FIFO1, GIMBAL_PITCH_FEEDBACK_ID, frame);
     dm_fb((uint8_t)(DIAL_MOTOR_ID & 0x0FU), DIAL_P_MAX, 0.2f, 0.0f, frame);
-    push_rx(&hfdcan2, FDCAN_RX_FIFO1, DIAL_FEEDBACK_ID, frame);
+    push_rx(&hfdcan3, FDCAN_RX_FIFO1, DIAL_FEEDBACK_ID, frame);
     HAL_FDCAN_RxFifo1Callback(&hfdcan2, FDCAN_IT_RX_FIFO1_NEW_MESSAGE);
+    HAL_FDCAN_RxFifo1Callback(&hfdcan3, FDCAN_IT_RX_FIFO1_NEW_MESSAGE);
     assert(DM4310_Pitch.feedback.FrameCounter == pitch_count + 1U);
     assert(DM4310.feedback.FrameCounter == dial_count + 1U);
 
-    printf("PASS: CAN topology/dispatch, pitch MIT + dial POS_VEL ids, short/remote rejection\n");
+    for (uint32_t bus = 0; bus < CAN_COUNT; ++bus)
+    {
+        assert(Send_Data(CAN_Instance[bus].can, 0x108U, frame, 8U, 0U));
+        assert(last_tx_header.Identifier == 0x108U);
+        assert(last_tx_header.DataLength == FDCAN_DLC_BYTES_8);
+        assert(last_tx_header.FDFormat == (bus == 2 ? FDCAN_FD_CAN : FDCAN_CLASSIC_CAN));
+        assert(last_tx_header.BitRateSwitch == (bus == 2 ? FDCAN_BRS_ON : FDCAN_BRS_OFF));
+    }
+    tx_result = HAL_ERROR;
+    assert(!Send_Data(&hfdcan3, 0x108U, frame, 8U, 0U));
+    assert(!Send_Data(NULL, 0x108U, frame, 8U, 0U));
+    assert(!Send_Data(&hfdcan3, 0x108U, frame, 9U, 0U));
+    tx_result = HAL_OK;
+
+    Safety_Update();
+    CAN_TxFrame_t tx = {0};
+    tx.id = DIAL_MOTOR_ID;
+    tx.dlc = 8;
+    tx_result = HAL_ERROR;
+    for (unsigned i = 0; i < SAFETY_CAN_TX_FAIL_LIMIT; ++i)
+    {
+        xQueueSend(CAN_Instance[2].tx_queue, &tx, 0);
+        CAN_Tx();
+    }
+    assert(last_tx_bus == &hfdcan3);
+    assert(Safety_GetFaultDetail() & SAFETY_DETAIL_CAN3_TX);
+    tx_result = HAL_OK;
+    Safety_Init();
+    Safety_Update();
+    const int before_recovery_tx = tx_calls;
+    xQueueSend(CAN_Instance[2].tx_queue, &tx, 0);
+    bus_off[2] = 1;
+    CAN_Tx();
+    assert(tx_calls == before_recovery_tx && pending_queue == NULL);
+    Safety_Update();
+    assert(abort_calls == 1 && stop_calls == 1 && start_h3 == 2);
+    assert(Safety_GetFaultDetail() & SAFETY_DETAIL_CAN3_BUSOFF);
+    assert(!Safety_VehicleStopRequired());
+    bus_off[2] = 0;
+    CAN_Tx();
+    Safety_Update();
+    assert(Safety_IsLocked());
+    printf("PASS: three-bus topology/dispatch, FD+BRS isolation, malformed RX rejection, bus-off latch\n");
     return 0;
 }

@@ -10,6 +10,7 @@
 #include "Remote_Control.h"
 #include "DM6006.h"
 #include "DM4310_pitch.h"
+#include "safety.h"
 
 /*
  * 云台状态机模块
@@ -21,18 +22,12 @@
  * Rough/Fine 只把角度步长写进 g_gymba_state，Run 负责真正的控制。
  */
 
-/* pitch 限位由 system.h 的“度”参数换算成 rad（模块内部用） */
-#define GYMBA_PITCH_LIMIT_MIN_RAD   (GYMBA_PITCH_MIN_DEG * 0.0174533f)
-#define GYMBA_PITCH_LIMIT_MAX_RAD   (GYMBA_PITCH_MAX_DEG * 0.0174533f)
-#define GYMBA_PITCH_TRIP_MARGIN_RAD (GYMBA_PITCH_TRIP_MARGIN_DEG * 0.0174533f)
-
 #define RAD2DEG                     57.29578f
 
 GymbaState_t g_gymba_state;
 
 /* 运行期内部状态（不需要给外部看） */
 static yaw_state_t s_yaw_state;
-static bool        s_pitch_trip;
 static uint32_t    s_yaw_stall_ms;
 static uint32_t    s_yaw_center_ms;
 static int8_t      s_yaw_stall_dir;
@@ -67,7 +62,6 @@ static float StickNormalize(int16_t v)
 static void Gymba_ResetRuntime(void)
 {
     s_yaw_state      = YAW_ST_RELEASED;
-    s_pitch_trip     = false;
     s_yaw_stall_ms   = 0U;
     s_yaw_center_ms  = 0U;
     s_yaw_stall_dir  = 0;
@@ -150,8 +144,6 @@ void Gymba_Release(void)
 void Gymba_Init(void)
 {
     memset(&g_gymba_state, 0, sizeof(g_gymba_state));
-    g_gymba_state.pitch_limit_min_d = GYMBA_PITCH_LIMIT_MIN_RAD * RAD2DEG;
-    g_gymba_state.pitch_limit_max_d = GYMBA_PITCH_LIMIT_MAX_RAD * RAD2DEG;
 
     s_yaw_fc_last   = 0U;
     s_pitch_fc_last = 0U;
@@ -167,7 +159,7 @@ void Gymba_Init(void)
     vTaskDelay(pdMS_TO_TICKS(10));
 }
 
-/* 1ms 整体运行：yaw 状态机 + pitch 限位 + 发帧 */
+/* 1ms 整体运行：yaw 状态机 + pitch 控制 + 发帧 */
 void Gymba_Run(void)
 {
     RC_Ctrl_t rc;
@@ -210,6 +202,13 @@ void Gymba_Run(void)
         DM4310_PitchEnable(CAN_Instance[GIMBAL_PITCH_CAN_INDEX].tx_queue);
     }
 
+    /* 全车域故障：不依赖本任务读到的 state.rc_state 是否已更新，直接释放，
+     * 清 PID、目标锚回实测，避免旧目标/旧积分在这一周期再产生力矩 */
+    if (g_gymba_state.active && Safety_VehicleStopRequired())
+    {
+        Gymba_Release();
+    }
+
     if (!g_gymba_state.active)
     {
         /* 任务已经调过 Gymba_Release()；这里只刷新调试量并保持零力矩帧 */
@@ -221,31 +220,11 @@ void Gymba_Run(void)
     }
     else
     {
-        /* ---- pitch 反馈侧硬限位 ---- */
         if (pitch_fb)
         {
-            const float real = DM4310_Pitch.realangle;
-            g_gymba_state.pitch_real_d = real * RAD2DEG;
-
-            if (real > (GYMBA_PITCH_LIMIT_MAX_RAD + GYMBA_PITCH_TRIP_MARGIN_RAD) ||
-                real < (GYMBA_PITCH_LIMIT_MIN_RAD - GYMBA_PITCH_TRIP_MARGIN_RAD))
-            {
-                if (!s_pitch_trip)
-                {
-                    ++g_gymba_state.pitch_trip_count;
-                }
-                s_pitch_trip = true;
-            }
-            else if (real <= GYMBA_PITCH_LIMIT_MAX_RAD && real >= GYMBA_PITCH_LIMIT_MIN_RAD)
-            {
-                if (s_pitch_trip)
-                {
-                    DM4310_PitchRelease();
-                    s_pitch_trip = false;
-                }
-            }
+            g_gymba_state.pitch_real_d = DM4310_Pitch.realangle * RAD2DEG;
         }
-        g_gymba_state.pitch_trip = s_pitch_trip ? 1U : 0U;
+        g_gymba_state.pitch_trip = 0U;
 
         /* ---- yaw：POSITION / STALL / RELEASED ---- */
         bool yaw_stall = false;
@@ -354,26 +333,32 @@ void Gymba_Run(void)
             }
         }
 
-        /* ---- pitch：命令侧 clamp，闭环只在界内运行 ---- */
-        if (pitch_fb && !s_pitch_trip)
+        /* ---- pitch：不限绝对角度，可整圈转 ---- */
+        if (pitch_fb)
         {
             // 角度映射：每 1ms 按摇杆归一化值累加角度步长。
             // 原速度映射（保留注释）：
             // float t = DM4310_Pitch.targetangle
             //         + StickNormalize(rc.rc.ch1) * g_gymba_state.pitch_rate_rad_s * GYMBA_PERIOD_S;
-            float t = DM4310_Pitch.targetangle
-                    + StickNormalize(rc.rc.ch1) * g_gymba_state.pitch_angle_step_rad;
             float f = StickNormalize(rc.rc.ch1);
+            const float real = DM4310_Pitch.realangle;
+            float lead = YawWrapPi(DM4310_Pitch.targetangle
+                                   + f * g_gymba_state.pitch_angle_step_rad - real);
 
-            if (t > GYMBA_PITCH_LIMIT_MAX_RAD) t = GYMBA_PITCH_LIMIT_MAX_RAD;
-            if (t < GYMBA_PITCH_LIMIT_MIN_RAD) t = GYMBA_PITCH_LIMIT_MIN_RAD;
-
-            if ((f > 0.0f && t >= GYMBA_PITCH_LIMIT_MAX_RAD) ||
-                (f < 0.0f && t <= GYMBA_PITCH_LIMIT_MIN_RAD))
+            /* 目标领先实测超过 π 后 wrap 会把误差翻成反号、电机反转；
+             * 受阻时也不能无限累加，否则松开阻挡会猛冲。领先量上限仍大于堵转判据。 */
+            if (lead > GYMBA_PITCH_MAX_LEAD_RAD)
             {
-                f = 0.0f;
+                lead = GYMBA_PITCH_MAX_LEAD_RAD;
+                if (f > 0.0f) f = 0.0f;
+            }
+            else if (lead < -GYMBA_PITCH_MAX_LEAD_RAD)
+            {
+                lead = -GYMBA_PITCH_MAX_LEAD_RAD;
+                if (f < 0.0f) f = 0.0f;
             }
 
+            const float t = YawWrapPi(real + lead);
             DM4310_Pitch.targetangle = t;
             DM4310_Pitch.speedPID->forfeed_param = f;
             DM4310_PitchControl();

@@ -12,7 +12,7 @@
  * 直接发 CAN 帧的开环激励任务。
  *
  * 依赖：
- *   - CANInit() 已经初始化 CAN_Instance[0..1] 和 FDCAN1/2
+ *   - CANInit() 已经初始化 CAN_Instance[0..2] 和 FDCAN1/2/3
  *   - 默认接管正常控制：挂起 GymbaTask / ShootTask / CANTransmit，并清空 CAN 发送队列
  *   - 不依赖 DM6006 / DM4310_Pitch / DM4310 / DJI3508 控制函数和 motor_t
  */
@@ -25,7 +25,8 @@ extern TaskHandle_t CANTransmitHandle;
 
 /* 当前工程的 CAN 拓扑（来自 system.h / 各电机头文件，12.20 新接线）：
  *   CAN_Instance[0] -> FDCAN1 : DM6006（Yaw） + DJI3508 x3（Shooter）
- *   CAN_Instance[1] -> FDCAN2 : DM4310（Pitch） + DM4310（Dial）
+ *   CAN_Instance[1] -> FDCAN2 : DM4310（Pitch）
+ *   CAN_Instance[2] -> FDCAN3 : DM4310（Dial，CAN-FD 1M/5M BRS）
  */
 #define DC_CAN_INDEX_PITCH       1U
 #define DC_CAN_INDEX_SHOOTER     0U

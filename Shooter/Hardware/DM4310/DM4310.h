@@ -5,15 +5,16 @@
 #include "motor_init.h"
 
 /*
- * 拨盘（与云台 pitch DM4310 共 CAN2）
+ * 拨盘（已迁移至 CAN3 = FDCAN3，CAN-FD 1Mbps 仲裁段 + 5Mbps 数据段 BRS）
  *
- * 电机调试助手里是“位置速度模式”：
- *   CAN ID（SlaveID）= 0x08，Master ID = 0x18。
+ * 电机调试助手里是“位置速度模式”（电机端已刷 CAN-FD 固件）：
+ *   CAN ID（SlaveID）= 0x08，Master ID = 0x18，均保持不变。
  * 位置速度模式的控制帧/使能帧地址 = 0x100 + CAN ID = 0x108，
  * 8 字节负载是两个小端 float：P_des、V_des（V_des 是最大速度限制）。
- * 反馈帧仍为统一的 MIT 位域格式，Master ID = 0x18。
+ * 反馈帧仍为统一的 MIT 位域格式（8 字节），Master ID = 0x18。
+ * CAN3 上所有 TX 帧由 Send_Data 统一按 CAN-FD + BRS 打包；ID/协议/控制算法不变。
  */
-#define DIAL_CAN_INDEX          SYSTEM_CAN2_INDEX
+#define DIAL_CAN_INDEX          SYSTEM_CAN3_INDEX
 #define DIAL_MOTOR_TYPE         MOTOR_DM4310
 #define DIAL_CAN_ID             0x08U
 #define DIAL_MOTOR_ID           (DIAL_CAN_ID + 0x100U)   /* 位置速度模式帧地址 0x108 */
@@ -44,7 +45,7 @@
 #define DIAL_KD_MAX                 (5.0f)
 
 //位置环输出的是目标转速(rad/s)
-#define DIAL_POS_KP                 10.0f
+#define DIAL_POS_KP                 20.0f   /* 越大单格转得越快（V_des=KP*剩余角，上限 DIAL_POS_OUT_MAX） */
 #define DIAL_POS_KI                 0.0f
 #define DIAL_POS_KD                 0.0f
 #define DIAL_POS_OUT_MAX            20.0f
@@ -68,8 +69,7 @@
  * 起步/换向阶段实际转速本来就低，用“低速+位置误差”判堵转会反复误触发 PROTECT。
  */
 #define DM4310_OVER_RATIO       1.5f                            //正常指令上限的倍数
-#define DM4310_OVER_CNT         50U                             //持续 50ms 判定疯转
-#define DM4310_RECOVER_CNT      300U                            //故障消失 300ms 后解除
+#define DM4310_OVER_CNT         50U                             //持续 50ms 判定疯转（锁存）
 
 extern motor_t DM4310;
 
@@ -82,5 +82,7 @@ void DM4310Enable(QueueHandle_t can_tx_queue);
 void DM4310Send(QueueHandle_t can_tx_queue);
 void DM4310Release(void);
 void DM4310_Judge(void);
+/* 疯转判据当前是否仍在累计（复位复核用） */
+bool DM4310_OverspeedPending(void);
 
 #endif

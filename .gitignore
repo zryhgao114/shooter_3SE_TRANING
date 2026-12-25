@@ -50,3 +50,18 @@ modules.order
 Module.symvers
 Mkfile.old
 dkms.conf
+
+# Python caches
+__pycache__/
+*.py[cod]
+
+# Local Keil/CMSIS build outputs and machine-specific state
+/Shooter/MDK-ARM/dm_mcV610/
+/Shooter/MDK-ARM/out/
+/Shooter/MDK-ARM/tmp/
+/Shooter/MDK-ARM/*.uvguix.*
+/Shooter/MDK-ARM/*.cbuild-idx.yml
+/Shooter/MDK-ARM/uv2csolution.log
+/Shooter/MDK-ARM/build_out.txt
+/Shooter/MDK-ARM/.cmsis/tools-environment.yml
+/Shooter/MDK-ARM/.clangd

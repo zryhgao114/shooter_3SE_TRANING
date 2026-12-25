@@ -341,7 +341,7 @@
               <MiscControls></MiscControls>
               <Define>USE_HAL_DRIVER,STM32H723xx</Define>
               <Undefine></Undefine>
-              <IncludePath>../Core/Inc;../USB_DEVICE/App;../USB_DEVICE/Target;../Drivers/STM32H7xx_HAL_Driver/Inc;../Drivers/STM32H7xx_HAL_Driver/Inc/Legacy;../Middlewares/Third_Party/FreeRTOS/Source/include;../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS;../Middlewares/Third_Party/FreeRTOS/Source/portable/RVDS/ARM_CM4F;../Middlewares/ST/STM32_USB_Device_Library/Core/Inc;../Middlewares/ST/STM32_USB_Device_Library/Class/CDC/Inc;../Drivers/CMSIS/Device/ST/STM32H7xx/Include;../Drivers/CMSIS/Include;..\Application\BombSupply;..\Application\PID;..\Application\StateMachine;..\Application;..\Hardware\CAN;..\Hardware\CBoardIMU;..\Hardware\DJI3508;..\Hardware\DM4310;..\Hardware\DM6006;..\Hardware\Remote_Control;..\Hardware\UART;..\Hardware;..\Task\CAN_Transmit;..\Task\Gymba_task;..\Task\Shoot_task;..\Task\Task_Decision;..\Task\UART_Transmit;..\Task\Remote_task;..\Application\StateMachine\GymbaState;..\Application\StateMachine\ShooterState;..\rm-studio-mcu-master\include;..\rm-studio-mcu-master\src;..\Task\RM_Studio_task;..\Application\RM_Studio;..\Data_Collect</IncludePath>
+              <IncludePath>../Core/Inc;../USB_DEVICE/App;../USB_DEVICE/Target;../Drivers/STM32H7xx_HAL_Driver/Inc;../Drivers/STM32H7xx_HAL_Driver/Inc/Legacy;../Middlewares/Third_Party/FreeRTOS/Source/include;../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS;../Middlewares/Third_Party/FreeRTOS/Source/portable/RVDS/ARM_CM4F;../Middlewares/ST/STM32_USB_Device_Library/Core/Inc;../Middlewares/ST/STM32_USB_Device_Library/Class/CDC/Inc;../Drivers/CMSIS/Device/ST/STM32H7xx/Include;../Drivers/CMSIS/Include;..\Application\BombSupply;..\Application\PID;..\Application\StateMachine;..\Application;..\Hardware\CAN;..\Hardware\CBoardIMU;..\Hardware\DJI3508;..\Hardware\DM4310;..\Hardware\DM6006;..\Hardware\Remote_Control;..\Hardware\UART;..\Hardware;..\Task\CAN_Transmit;..\Task\Gymba_task;..\Task\Shoot_task;..\Task\Task_Decision;..\Task\UART_Transmit;..\Task\Remote_task;..\Application\StateMachine\GymbaState;..\Application\StateMachine\ShooterState;..\rm-studio-mcu-master\include;..\rm-studio-mcu-master\src;..\Task\RM_Studio_task;..\Application\RM_Studio;..\Data_Collect;..\Application\Safety</IncludePath>
             </VariousControls>
           </Cads>
           <Aads>
@@ -749,6 +749,11 @@
               <FileName>Shooter_state.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Application\StateMachine\ShooterState\Shooter_state.c</FilePath>
+            </File>
+            <File>
+              <FileName>safety.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Application\Safety\safety.c</FilePath>
             </File>
             <File>
               <FileName>RM_Studio.cpp</FileName>

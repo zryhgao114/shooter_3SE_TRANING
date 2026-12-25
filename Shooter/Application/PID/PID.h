@@ -27,6 +27,8 @@ typedef struct
     float output;       // 输出值
     float output_max;   // 输出限幅
 
+    float integral_sep; // |误差| 超过它且与积分反号时清零积分；<=0 关闭
+
 } pid_type;
 
 // 函数声明

@@ -5,6 +5,7 @@
 #include "PID.h"
 #include "FreeRTOS.h"
 #include "system.h"
+#include "safety.h"
 
 //实例化3个摩擦轮电机
 motor_t DJI3508[3];
@@ -135,7 +136,8 @@ void DJI3508Send(QueueHandle_t can_tx_queue)
     tx_frame.data[6] = 0U;
     tx_frame.data[7] = 0U;
 
-    (void)xQueueSend(can_tx_queue, &tx_frame, 0U);
+    Safety_ReportCanQueueTx(SHOOTER_FRIC_CAN_INDEX,
+                            xQueueSend(can_tx_queue, &tx_frame, 0U) == pdPASS);
 }
 
 //释放：电流置0（自由滑行），清PID，目标转速归零
@@ -153,12 +155,21 @@ void DJI3508Release(void)
  * 摩擦轮堵转保护
  *   判据：电流指令已经接近饱和，但转子几乎不转，并持续 DJI3508_STALL_CNT 个周期。
  *         （按 1ms 周期调用，计数单位即 ms）
- *   3 个电机共用 0x200 发送，但 protect 只置在真正堵转的那一个结构体里。
- *   故障消失并持续 DJI3508_RECOVER_CNT 后自动解除，便于卡弹后恢复。
+ *   3 个电机共用 0x200 发送，protect 与 Safety 明细位只记在真正堵转的那一路上；
+ *   三路同属发射机构安全域，由 Safety 统一要求三路一起停止。
+ *   不再自动解除：锁存由 Safety 保存，只能人工复位。
  */
+static const uint32_t k_dji3508_stall_detail[3] = {
+    SAFETY_DETAIL_FRIC_STALL_L, SAFETY_DETAIL_FRIC_STALL_R, SAFETY_DETAIL_FRIC_STALL_U
+};
 static uint16_t dji3508_stall_cnt[3];       //堵转持续计数
-static uint16_t dji3508_recover_cnt[3];     //恢复持续计数
 static uint32_t dji3508_last_frame[3];      //上一帧反馈计数，用来判断反馈是否更新
+
+bool DJI3508_StallPending(int idx)
+{
+    if (idx < 0 || idx >= 3) return false;
+    return dji3508_stall_cnt[idx] != 0U;
+}
 
 void DJI3508_Judge(void)
 {
@@ -178,22 +189,16 @@ void DJI3508_Judge(void)
         //堵转：电流给得很大，转速却一直起不来
         if ((current_cmd >= DJI3508_STALL_CURRENT) && (speed <= DJI3508_STALL_SPEED))
         {
-            dji3508_recover_cnt[i] = 0U;
             if (dji3508_stall_cnt[i] < DJI3508_STALL_CNT) dji3508_stall_cnt[i]++;
-            if (dji3508_stall_cnt[i] >= DJI3508_STALL_CNT) mot->protect = 1U;
+            if (dji3508_stall_cnt[i] >= DJI3508_STALL_CNT)
+            {
+                mot->protect = 1U;
+                Safety_Latch(k_dji3508_stall_detail[i]);
+            }
         }
         else
         {
             dji3508_stall_cnt[i] = 0U;
-            if (mot->protect != 0U)
-            {
-                if (dji3508_recover_cnt[i] < DJI3508_RECOVER_CNT) dji3508_recover_cnt[i]++;
-                if (dji3508_recover_cnt[i] >= DJI3508_RECOVER_CNT)
-                {
-                    mot->protect = 0U;
-                    dji3508_recover_cnt[i] = 0U;
-                }
-            }
         }
     }
 }

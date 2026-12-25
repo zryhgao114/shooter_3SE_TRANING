@@ -25,6 +25,7 @@ void PID_Init(pid_type *pid, float kp, float ki, float kd, float out_max, float 
     
     pid->output = 0.0f;
     pid->output_max = out_max;
+    pid->integral_sep = 0.0f;
 }
 
 // 位置式 PID 计算（带抗积分饱和）
@@ -44,6 +45,14 @@ float PID_Calculate(pid_type *pid, float target, float measure)
     // 2. 抗积分饱和：ki==0 时不积分；输出已达限幅且误差同向时停止积分
     if (pid->ki == 0.0f)
     {
+        pid->integral = 0.0f;
+    }
+    else if (pid->integral_sep > 0.0f &&
+             (pid->error > pid->integral_sep || pid->error < -pid->integral_sep) &&
+             (pid->error * pid->integral < 0.0f))
+    {
+        /* 大误差且与积分反号：过冲后积分立即清零，不再慢慢退积分造成来回震荡；
+         * 同号时照常积分，卡住/重载时仍能推到输出上限 */
         pid->integral = 0.0f;
     }
     else

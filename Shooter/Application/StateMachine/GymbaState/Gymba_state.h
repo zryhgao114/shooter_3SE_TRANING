@@ -30,7 +30,7 @@ typedef struct
 {
     uint8_t  active;              /* 1：已接管，电机出力中 */
     uint8_t  mode;                /* 0=FINE 1=ROUGH */
-    uint8_t  pitch_trip;          /* 1：pitch 反馈越界保护已触发 */
+    uint8_t  pitch_trip;          /* 保留字段：pitch 已取消绝对限位，固定为 0 */
     uint8_t  pitch_fb_lost;       /* 1：pitch 反馈超时 */
     uint8_t  yaw_fb_lost;         /* 1：yaw 反馈超时 */
     uint8_t  yaw_stall;           /* 1：yaw 堵转锁存 */
@@ -46,10 +46,10 @@ typedef struct
     uint32_t pitch_trip_count;    /* pitch 越界触发次数（上升沿计数） */
     uint32_t yaw_stall_count;     /* yaw 堵转触发次数 */
 
-    float    pitch_target_d;      /* pitch 限幅后的目标角（度） */
+    float    pitch_target_d;      /* pitch 目标角（度，±180） */
     float    pitch_real_d;        /* pitch 实测角（度） */
-    float    pitch_limit_min_d;   /* 下限定值（度），只读参考 */
-    float    pitch_limit_max_d;   /* 上限定值（度），只读参考 */
+    float    pitch_limit_min_d;   /* 保留字段，未使用 */
+    float    pitch_limit_max_d;   /* 保留字段，未使用 */
 
     float    yaw_target_rad;      /* yaw 目标角（raw，电机编码器系） */
     float    yaw_real_rad;        /* yaw 实测角（raw） */

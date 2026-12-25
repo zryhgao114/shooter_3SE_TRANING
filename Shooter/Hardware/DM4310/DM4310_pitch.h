@@ -20,8 +20,15 @@
 #define GIMBAL_PITCH_MOTOR_ID         GIMBAL_PITCH_CAN_ID
 #define GIMBAL_PITCH_FEEDBACK_ID      0x16U
 #define GIMBAL_PITCH_MOTOR_MASK       0x7FFU
-#define GIMBAL_PITCH_DIRECTION        1
+#ifndef GIMBAL_PITCH_DIRECTION
+#define GIMBAL_PITCH_DIRECTION        (-1)   /* 实测 +1 时推杆向上为低头 */
+#endif
 #define GIMBAL_PITCH_CONTROL_MODE     MODE_MIT
+
+/* 固定标定值是电机协议坐标；不得在启动或反馈重连时自动重采样零位。 */
+#ifndef GIMBAL_PITCH_ZERO_RAD
+#define GIMBAL_PITCH_ZERO_RAD         (2.235396624f)
+#endif
 
 //PI参数
 #define PITCH_DM_PI                   3.1415926535f
@@ -55,11 +62,13 @@
 #define GIMBAL_PITCH_POS_INT_MAX      5.0f
 #define GIMBAL_PITCH_POS_FILTER_PARAM 0.3f
 
-#define GIMBAL_PITCH_SPEED_KP         1.0f
+#define GIMBAL_PITCH_SPEED_KP         0.4f      /* 1.0 时实测 ±5N*m 来回打满自激震荡（减速箱齿隙） */
 #define GIMBAL_PITCH_SPEED_KI         0.1f
 #define GIMBAL_PITCH_SPEED_KD         0.0f
-#define GIMBAL_PITCH_SPEED_OUT_MAX    3.0f      /* N*m，速度环输出/力矩硬限幅（原 1.0 偏小，静摩擦下起不来） */
-#define GIMBAL_PITCH_SPEED_INT_MAX    50.0f
+#define GIMBAL_PITCH_SPEED_OUT_MAX    5.0f      /* N*m，速度环输出/力矩硬限幅；DM4310 额定 3、峰值约 7，3.0 实测推不动 */
+#define GIMBAL_PITCH_SPEED_INT_MAX    40.0f     /* 积分项最多 KI*40 = 4 N*m：KP 降低后卡住时仍能推到输出上限，堵转判据才可触发 */
+/* 速度误差超过此值且与积分反号时清零积分，避免过冲后积分慢慢退造成来回震荡 */
+#define GIMBAL_PITCH_SPEED_I_SEP      1.0f
 #define GIMBAL_PITCH_SPEED_FILTER_PARAM 0.3f
 
 //安全参数——>防堵转和疯转
@@ -68,8 +77,8 @@
 #define PITCH_DM_STALL_SPEED      0.30f          /* rad/s，低于此值视为不转 */
 #define PITCH_DM_STALL_TORQUE     (GIMBAL_PITCH_SPEED_OUT_MAX * 100.0f * 0.85f) /* 力矩指令饱和阈值 */
 #define PITCH_DM_STALL_ANGLE      0.30f          /* rad，位置误差阈值(约17°) */
-#define PITCH_DM_STALL_CNT        600U           /* 持续 600ms 判定堵转 */
-#define PITCH_DM_RECOVER_CNT      300U           /* 故障消失 300ms 后解除 */
+#define PITCH_DM_STALL_CNT        600U           /* 持续 600ms 判定堵转（锁存） */
+#define PITCH_DM_STALL_PROGRESS_RAD 0.02f        /* 计时期间角度变化超过此值(约1.1°)视为仍在前进，重新计时 */
 
 extern motor_t DM4310_Pitch;
 
@@ -80,5 +89,8 @@ void DM4310_PitchEnable(QueueHandle_t can_tx_queue);
 void DM4310_PitchSend(QueueHandle_t can_tx_queue);
 void DM4310_PitchRelease(void);
 void DM4310_PitchJudge(void);
+/* 疯转/堵转判据当前是否仍在累计（复位复核用） */
+bool DM4310_PitchOverspeedPending(void);
+bool DM4310_PitchStallPending(void);
 
 #endif

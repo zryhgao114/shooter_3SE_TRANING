@@ -11,6 +11,7 @@
 #include "DM4310.h"
 #include "DM6006.h"
 #include "DJI3508.h"
+#include "safety.h"
 
 /* ---------------- stubs / captured CAN frames ---------------- */
 RC_Ctrl_t rc_ctrl;
@@ -133,7 +134,7 @@ static void pitch_frame(float pos, float vel)
     DM4310_PitchParaHandle(&DM4310_Pitch, f);
 }
 
-/* dial (DM4310 on CAN2, MIT): CAN ID 0x08 -> feedback id nibble 8 */
+/* dial (DM4310 on CAN3, POS_VEL): CAN ID 0x108 -> feedback id nibble 8 */
 static void dial_frame(float pos, float vel)
 {
     uint8_t f[8];
@@ -155,6 +156,7 @@ static void wheel_frame(int i, int16_t rpm)
 
 static QueueHandle_t q_can1(void) { return CAN_Instance[SYSTEM_CAN1_INDEX].tx_queue; }
 static QueueHandle_t q_can2(void) { return CAN_Instance[SYSTEM_CAN2_INDEX].tx_queue; }
+static QueueHandle_t q_can3(void) { return CAN_Instance[SYSTEM_CAN3_INDEX].tx_queue; }
 
 static void reset_all(void)
 {
@@ -168,6 +170,7 @@ static void reset_all(void)
     clear_log();
     StateInit();
     MotorInit();
+    Safety_Init();
     Gymba_Init();
     Shoot_Init();
     Shoot_Block();
@@ -206,20 +209,20 @@ static void test_enable_frame_topology(void)
     assert(yaw_en->data[7] == 0xFCU);
     for (int i = 0; i < 7; ++i) assert(pitch_en->data[i] == 0xFFU);
     assert(pitch_en->data[7] == 0xFCU);
-    assert(last_frame_with_tail(q_can2(), DIAL_MOTOR_ID, 0xFCU) == NULL);
+    assert(last_frame_with_tail(q_can3(), DIAL_MOTOR_ID, 0xFCU) == NULL);
 
     /* STOP：拨盘是位置速度模式，必须发失能帧 0x108...0xFD，而不是 MIT 零力矩帧 */
     Shoot_Run();
-    assert(last_frame_with_tail(q_can2(), DIAL_MOTOR_ID, 0xFDU) != NULL);
-    assert(last_frame_with_tail(q_can2(), DIAL_MOTOR_ID, 0xFCU) == NULL);
+    assert(last_frame_with_tail(q_can3(), DIAL_MOTOR_ID, 0xFDU) != NULL);
+    assert(last_frame_with_tail(q_can3(), DIAL_MOTOR_ID, 0xFCU) == NULL);
 
     /* 进入 PUSH、还没有拨盘反馈时：立即补发使能帧 0x108...0xFC */
     state.shoot_speed = PUSH_SHOOT_SPEED;
     Shoot_Push();
     Shoot_Run();
-    assert(last_frame_with_tail(q_can2(), DIAL_MOTOR_ID, 0xFCU) != NULL);
+    assert(last_frame_with_tail(q_can3(), DIAL_MOTOR_ID, 0xFCU) != NULL);
 
-    /* 再跑一个控制周期：pitch MIT 控制帧和拨盘位置速度帧都在 CAN2 */
+    /* pitch stays on CAN2; dial uses CAN3. */
     reset_all();
     clear_log();
     pitch_frame(0.0f, 0.0f);
@@ -239,9 +242,10 @@ static void test_enable_frame_topology(void)
     Gymba_Run();
     Shoot_Run();
     assert(last_frame(q_can2(), GIMBAL_PITCH_MOTOR_ID) != NULL);
-    assert(last_frame(q_can2(), DIAL_MOTOR_ID) != NULL);
+    assert(last_frame(q_can3(), DIAL_MOTOR_ID) != NULL);
+    assert(last_frame(q_can2(), DIAL_MOTOR_ID) == NULL);
     assert(last_frame(q_can1(), SHOOTER_FRIC_TX_ID) != NULL);
-    /* 新接线：yaw 在 CAN1，pitch/dial 在 CAN2 */
+    /* Legacy yaw remains on CAN1. */
     assert(last_frame(q_can1(), GIMBAL_PITCH_MOTOR_ID) == NULL);
     assert(last_frame(q_can2(), GIMBAL_YAW_MOTOR_ID) == NULL);
     assert(last_frame(q_can1(), DIAL_MOTOR_ID) == NULL);
@@ -332,14 +336,17 @@ static void test_pitch_control_frame(void)
     assert(f->data[5] == 0U && (f->data[6] & 0xF0U) == 0U);
     near(unpack_pos(f), 0.1f, 0.001f);
     near(unpack_vel(f), 0.6f, 0.02f);
-    near(unpack_tor(f), 0.66f, 0.01f);
-    assert(abs((int)DM4310_Pitch.out - 66) <= 1);  /* float rounding */
+    /* speed command 0.6 rad/s from rest: torque = 0.6 * (KP + KI) for the first cycle */
+    const float first_torque = 0.6f * (GIMBAL_PITCH_SPEED_KP + GIMBAL_PITCH_SPEED_KI);
+    near(unpack_tor(f), first_torque, 0.01f);
+    assert(abs((int)DM4310_Pitch.out - (int)(first_torque * 100.0f)) <= 1);  /* float rounding */
 
-    /* large step: position loop output clamped to 3 rad/s, torque clamped to 1 N*m */
+    /* large step held while blocked: speed command clamps, integral drives torque to its limit */
     DM4310_Pitch.targetangle = 2.0f;
-    DM4310_PitchControl();
+    for (int i = 0; i < 20; ++i) DM4310_PitchControl();
     near(unpack_vel(f), GIMBAL_PITCH_POS_OUT_MAX, 0.02f);
-    near(unpack_tor(f), GIMBAL_PITCH_SPEED_OUT_MAX, 0.01f);
+    /* anti-windup stops integrating one step before the cap */
+    near(unpack_tor(f), GIMBAL_PITCH_SPEED_OUT_MAX, 0.15f);
 
     /* release: zero torque MIT frame and target anchored to measured */
     DM4310_PitchRelease();
@@ -423,7 +430,7 @@ static void test_top_state_machine(void)
 }
 
 /* ============================================================
- * 5. Gimbal pitch limits / feedback trip / release on feedback loss
+ * 5. Gimbal pitch continuous rotation / lead clamp / feedback loss
  * ============================================================ */
 static void gymba_loop_step(float pitch_pos, float yaw_pos)
 {
@@ -436,7 +443,7 @@ static void gymba_loop_step(float pitch_pos, float yaw_pos)
     Gymba_Run();
 }
 
-static void test_pitch_limits_and_trip(void)
+static void test_pitch_unlimited(void)
 {
     reset_all();
     clear_log();
@@ -445,15 +452,24 @@ static void test_pitch_limits_and_trip(void)
     DM4310_PitchRelease();
     rc_drive(RC_SW_UP, RC_SW_DOWN);   /* FINE */
 
-    /* push pitch stick to full positive: target clamps to +20 deg */
+    /* feedback follows target: no absolute limit, target passes the old 20 deg */
     rc_ctrl.rc.ch1 = 660;
+    float real = 0.0f;
     for (int i = 0; i < 900; ++i)
     {
-        gymba_loop_step(0.0f, 0.0f);
+        gymba_loop_step(real, 0.0f);
+        real = DM4310_Pitch.targetangle;
     }
-    near(DM4310_Pitch.targetangle, GYMBA_PITCH_MAX_DEG * 0.01745329252f, 0.002f);
-    near(g_gymba_state.pitch_target_d, GYMBA_PITCH_MAX_DEG, 0.1f);
-    assert(g_gymba_state.pitch_trip == 0U);
+    near(DM4310_Pitch.targetangle, 0.9f, 0.01f);
+    assert(g_gymba_state.pitch_trip == 0U && !Safety_IsLocked());
+
+    /* blocked: target leads measured by at most GYMBA_PITCH_MAX_LEAD_RAD */
+    for (int i = 0; i < 900; ++i)
+    {
+        gymba_loop_step(real, 0.0f);
+    }
+    near(DM4310_Pitch.targetangle - DM4310_Pitch.realangle, GYMBA_PITCH_MAX_LEAD_RAD, 0.002f);
+    near(DM4310_Pitch.speedPID->forfeed_param, 0.0f, 0.0f);
 
     /* frame routing during run: pitch on CAN2, yaw on CAN1 */
     clear_log();
@@ -463,53 +479,18 @@ static void test_pitch_limits_and_trip(void)
     assert(count_frames(q_can1(), GIMBAL_PITCH_MOTOR_ID) == 0);
     assert(count_frames(q_can2(), GIMBAL_YAW_MOTOR_ID) == 0);
 
-    /* push negative: target clamps to 0 deg */
-    rc_ctrl.rc.ch1 = -660;
-    for (int i = 0; i < 1100; ++i)
+    /* across +pi: target wraps to the negative side but still drives forward */
+    pitch_frame(3.1f, 0.0f);
+    Gymba_Release();
+    for (int i = 0; i < 600; ++i)
     {
-        gymba_loop_step(0.0f, 0.0f);
+        gymba_loop_step(3.1f, 0.0f);
     }
-    near(DM4310_Pitch.targetangle, GYMBA_PITCH_MIN_DEG * 0.01745329252f, 0.002f);
-    near(g_gymba_state.pitch_target_d, GYMBA_PITCH_MIN_DEG, 0.1f);
-
-    /* feedback outside limit + 2 deg margin -> trip and release */
-    rc_ctrl.rc.ch1 = 0;
-    const float outside = (GYMBA_PITCH_MAX_DEG + 2.2f) * 0.01745329252f;
-    ++tick;
-    pitch_frame(outside, 0.0f);
-    yaw_frame(0.0f, 0.0f);
-    StateUpdate();
-    Gymba_Fine();
-    Gymba_Run();
-    assert(g_gymba_state.pitch_trip == 1U);
-    assert(DM4310_Pitch.out == 0);
-    near(DM4310_Pitch.targetangle, outside, 0.002f);
-
-    /* still outside: no control, remains tripped */
-    ++tick;
-    pitch_frame(outside, 0.0f);
-    yaw_frame(0.0f, 0.0f);
-    StateUpdate();
-    Gymba_Fine();
-    Gymba_Run();
-    assert(g_gymba_state.pitch_trip == 1U);
-
-    /* back inside exact range: trip clears and control resumes next cycle */
-    ++tick;
-    pitch_frame(0.1f, 0.0f);
-    yaw_frame(0.0f, 0.0f);
-    StateUpdate();
-    Gymba_Fine();
-    Gymba_Run();
-    assert(g_gymba_state.pitch_trip == 0U);
-
-    ++tick;
-    pitch_frame(0.1f, 0.0f);
-    yaw_frame(0.0f, 0.0f);
-    StateUpdate();
-    Gymba_Fine();
-    Gymba_Run();
-    assert(g_gymba_state.pitch_trip == 0U);
+    assert(DM4310_Pitch.targetangle < -2.0f);
+    near(DM4310_Pitch.targetangle + 6.2831853f - 3.1f, GYMBA_PITCH_MAX_LEAD_RAD, 0.003f);
+    assert(DM4310_Pitch.out > 0);
+    assert((Safety_GetFaultDetail() & SAFETY_DETAIL_PITCH_RANGE) == 0U);
+    assert(state.rc_state == FINE);
 
     /* feedback timeout > 20 ms: both axes flagged lost, pitch released */
     tick += 25;
@@ -621,7 +602,7 @@ static void test_shooter(void)
 
     /* 拨盘控制帧必须是 POS_VEL 的 0x108：小端 float P_des + 小端 float V_des */
     {
-        const CAN_TxFrame_t *dial_tx = last_frame(q_can2(), DIAL_MOTOR_ID);
+        const CAN_TxFrame_t *dial_tx = last_frame(q_can3(), DIAL_MOTOR_ID);
         assert(dial_tx != NULL && dial_tx->dlc == 8U && dial_tx->is_extended == 0);
         float p_des = 0.0f, v_des = 0.0f;
         memcpy(&p_des, &dial_tx->data[0], sizeof(p_des));
@@ -631,11 +612,12 @@ static void test_shooter(void)
         assert(v_des > 0.0f && v_des <= DIAL_POS_OUT_MAX);
     }
 
-    /* routing: friction on CAN1 (0x200), dial on CAN2 (position-velocity frame ID 0x108) */
+    /* routing: friction on CAN1 (0x200), dial on CAN3 (0x108) */
     clear_log();
     shooter_loop(0, 0, 0, 0.0f);
     assert(count_frames(q_can1(), SHOOTER_FRIC_TX_ID) == 1);
-    assert(count_frames(q_can2(), DIAL_MOTOR_ID) == 1);
+    assert(count_frames(q_can3(), DIAL_MOTOR_ID) == 1);
+    assert(count_frames(q_can2(), DIAL_MOTOR_ID) == 0);
     assert(count_frames(q_can2(), SHOOTER_FRIC_TX_ID) == 0);
     assert(count_frames(q_can1(), DIAL_MOTOR_ID) == 0);
 
@@ -693,7 +675,7 @@ static void test_shooter(void)
     /* READY 不再驱动拨盘：输出归零，目标锚回实测 */
     near(DM4310.out, 0.0f, 0.0f);
     near(DM4310.targetangle, DM4310.realangle, 1e-6f);
-    const CAN_TxFrame_t *ready_dial = last_frame(q_can2(), DIAL_MOTOR_ID);
+    const CAN_TxFrame_t *ready_dial = last_frame(q_can3(), DIAL_MOTOR_ID);
     assert(ready_dial != NULL);
     for (int i = 0; i < 7; ++i) assert(ready_dial->data[i] == 0xFFU);
     assert(ready_dial->data[7] == 0xFDU);
@@ -721,7 +703,7 @@ static void test_shooter(void)
 }
 
 /* ============================================================
- * 8. Motor judges / auto-recover / Protect_Judge integration
+ * 8. Motor judges / fault latch / Protect_Judge integration
  * ============================================================ */
 static void test_judges(void)
 {
@@ -741,7 +723,7 @@ static void test_judges(void)
     DM4310_PitchJudge();
     assert(DM4310_Pitch.protect == 1U);
 
-    /* recover after 300 clean ms */
+    /* Clean feedback cannot clear a latched fault. */
     for (int i = 0; i < 299; ++i)
     {
         pitch_frame(0.0f, 0.0f);
@@ -750,9 +732,28 @@ static void test_judges(void)
     }
     pitch_frame(0.0f, 0.0f);
     DM4310_PitchJudge();
-    assert(DM4310_Pitch.protect == 0U);
+    assert(DM4310_Pitch.protect == 1U);
+    assert(Safety_GetFaultDetail() & SAFETY_DETAIL_PITCH_OVERSPEED);
 
-    /* ---- DM4310_Pitch stall: err>=0.3 rad, speed<=0.3 rad/s, torque saturated ---- */
+    /* ---- pitch slowly climbing against gravity (0.1 rad/s, saturated torque): not a stall ---- */
+    reset_all();
+    pitch_frame(0.0f, 0.0f);
+    DM4310_PitchJudge();
+    for (int i = 0; i < 3000; ++i)
+    {
+        const float climb = 0.0001f * (float)i;
+        pitch_frame(climb, 0.1f);
+        DM4310_Pitch.targetangle = climb + GYMBA_PITCH_MAX_LEAD_RAD;
+        DM4310_Pitch.out = (int16_t)(GIMBAL_PITCH_SPEED_OUT_MAX * 100.0f);
+        DM4310_PitchJudge();
+        assert(DM4310_Pitch.protect == 0U);
+    }
+    assert(!(Safety_GetFaultDetail() & SAFETY_DETAIL_PITCH_STALL));
+
+    /* ---- DM4310_Pitch stall: err>=0.3 rad, speed<=0.3 rad/s, torque saturated, no progress ---- */
+    reset_all();
+    pitch_frame(0.0f, 0.0f);
+    DM4310_PitchJudge();
     DM4310_Pitch.targetangle = 1.0f;
     DM4310_Pitch.realangle = 0.0f;
     DM4310_Pitch.out = (int16_t)(GIMBAL_PITCH_SPEED_OUT_MAX * 100.0f);
@@ -765,7 +766,7 @@ static void test_judges(void)
     pitch_frame(0.0f, 0.0f);
     DM4310_PitchJudge();
     assert(DM4310_Pitch.protect == 1U);
-    /* clear the condition, then recover 300 ms */
+    /* Clearing the stall condition does not unlock. */
     DM4310_Pitch.targetangle = 0.0f;
     DM4310_Pitch.out = 0;
     for (int i = 0; i < 301; ++i)
@@ -773,9 +774,11 @@ static void test_judges(void)
         pitch_frame(0.0f, 0.0f);
         DM4310_PitchJudge();
     }
-    assert(DM4310_Pitch.protect == 0U);
+    assert(DM4310_Pitch.protect == 1U);
+    assert(Safety_GetFaultDetail() & SAFETY_DETAIL_PITCH_STALL);
 
-    /* ---- DJI3508 stall: 150 ms, recover 300 ms ---- */
+    /* ---- DJI3508 stall: 150 fresh samples, no automatic recovery ---- */
+    reset_all();
     wheel_frame(0, 0);       /* 先收到首帧，FrameCounter 从 0 变 1 后再注入故障指令 */
     DJI3508[0].out = 9000;
     DJI3508[0].protect = 0U;
@@ -793,8 +796,9 @@ static void test_judges(void)
     {
         wheel_frame(0, 3000);
         DJI3508_Judge();
-        assert(DJI3508[0].protect == (i < 299) ? 1U : 0U);
+        assert(DJI3508[0].protect == 1U);
     }
+    assert(Safety_GetFaultDetail() & SAFETY_DETAIL_FRIC_STALL_L);
 
     /* ---- DM4310 dial (POS_VEL): no external stall trip; slow start / stall-like
      *      condition must not set protect (motor own overload protection handles it) ---- */
@@ -827,7 +831,8 @@ static void test_judges(void)
         dial_frame(0.0f, 0.0f);
         DM4310_Judge();
     }
-    assert(DM4310.protect == 0U);
+    assert(DM4310.protect == 1U);
+    assert(Safety_GetFaultDetail() & SAFETY_DETAIL_DIAL_OVERSPEED);
 
     /* ---- DM6006 yaw over-speed: threshold = 10 * 1.5 = 15 rad/s ---- */
     DM6006.protect = 0U;
@@ -844,36 +849,23 @@ static void test_judges(void)
     }
     assert(DM6006.protect == 0U);
 
-    /* ---- Protect_Judge integration: any motor protect -> PROTECT + STOP ---- */
+    /* Shooter faults stop firing without releasing pitch. */
+    reset_all();
     rc_drive(RC_SW_DOWN, RC_SW_DOWN);
     StateUpdate();
     assert(state.rc_state == FINE && state.shoot_state == PUSH);
 
-    DM4310_Pitch.protect = 1U;
+    Safety_Latch(SAFETY_DETAIL_FRIC_STALL_U);
+    StateUpdate();
+    assert(state.rc_state == FINE && state.shoot_state == STOP);
+    assert(!Safety_VehicleStopRequired());
+
+    Safety_Latch(SAFETY_DETAIL_PITCH_STALL);
     StateUpdate();
     assert(state.rc_state == PROTECT && state.shoot_state == STOP);
     near(state.shoot_speed, 0.0f, 0.0f);
     near(state.gymba_yaw_angle_step, 0.0f, 0.0f);
     near(state.gymba_pitch_angle_step, 0.0f, 0.0f);
-    DM4310_Pitch.protect = 0U;
-
-    DM4310.protect = 1U;
-    StateUpdate();
-    assert(state.rc_state == PROTECT);
-    DM4310.protect = 0U;
-
-    DM6006.protect = 1U;
-    StateUpdate();
-    assert(state.rc_state == PROTECT);
-    DM6006.protect = 0U;
-
-    DJI3508[2].protect = 1U;
-    StateUpdate();
-    assert(state.rc_state == PROTECT);
-    DJI3508[2].protect = 0U;
-
-    StateUpdate();
-    assert(state.rc_state == FINE && state.shoot_state == PUSH);
 }
 
 static void test_feedforward_settings_and_limits(void)
@@ -890,30 +882,29 @@ static void test_feedforward_settings_and_limits(void)
     near(DM6006.speedPID->forfeed, 0.15f, 0.0f);
     near(DM4310_Pitch.speedPID->forfeed, 0.05f, 0.0f);
 
-    const float upper = GYMBA_PITCH_MAX_DEG * 0.0174533f;
-    const float lower = GYMBA_PITCH_MIN_DEG * 0.0174533f;
+    /* pitch target at the lead limit: outward feedforward is cleared, inward kept */
     rc_drive(RC_SW_UP, RC_SW_DOWN);
-    pitch_frame(upper, 0.0f);
+    pitch_frame(0.0f, 0.0f);
     StateUpdate();
     Gymba_Release();
     Gymba_Fine();
-    DM4310_Pitch.targetangle = upper;
+    DM4310_Pitch.targetangle = GYMBA_PITCH_MAX_LEAD_RAD;
     rc_ctrl.rc.ch1 = 660;
     Gymba_Run();
     near(DM4310_Pitch.speedPID->forfeed_param, 0.0f, 0.0f);
     rc_ctrl.rc.ch1 = -660;
     ++tick;
-    pitch_frame(upper, 0.0f);
+    pitch_frame(0.0f, 0.0f);
     Gymba_Run();
     near(DM4310_Pitch.speedPID->forfeed_param, -1.0f, 0.0f);
 
-    pitch_frame(lower, 0.0f);
-    DM4310_Pitch.targetangle = lower;
+    pitch_frame(0.0f, 0.0f);
+    DM4310_Pitch.targetangle = -GYMBA_PITCH_MAX_LEAD_RAD;
     Gymba_Run();
     near(DM4310_Pitch.speedPID->forfeed_param, 0.0f, 0.0f);
     rc_ctrl.rc.ch1 = 660;
     ++tick;
-    pitch_frame(lower, 0.0f);
+    pitch_frame(0.0f, 0.0f);
     Gymba_Run();
     near(DM4310_Pitch.speedPID->forfeed_param, 1.0f, 0.0f);
 }
@@ -1054,7 +1045,7 @@ static void test_protect_emergency_brake(void)
     near(DJI3508[0].out, 0.0f, 0.0f);
 }
 
-/* LOAD：拨盘以固定低速连续向上推 SHOOT_LOAD_PUSH_TIME_MS，时间到停止递增并保持目标 */
+/* LOAD：保持档位时拨盘以固定低速持续向上推，没有时间上限；卡住时目标不无限累加 */
 static void test_load_state(void)
 {
     reset_all();
@@ -1068,27 +1059,67 @@ static void test_load_state(void)
     near(DM4310.targetangle, SHOOT_LOAD_SPEED_RAD_S * SHOOT_PERIOD_S, 0.002f);
     for (int i = 0; i < 3; ++i) near((float)DJI3508[i].out, 0.0f, 0.0f);
 
-    for (uint32_t i = 1U; i < SHOOT_LOAD_PUSH_TIME_MS; ++i)
+    for (uint32_t i = 1U; i < 5000U; ++i)
     {
+        Shoot_Load();
         shooter_loop(0, 0, 0, DM4310.targetangle);
         assert(g_shooter_state.load_running == 1U);
     }
-    near(DM4310.targetangle,
-         SHOOT_LOAD_SPEED_RAD_S * SHOOT_PERIOD_S * (float)SHOOT_LOAD_PUSH_TIME_MS, 0.004f);
+    near(DM4310.targetangle, SHOOT_LOAD_SPEED_RAD_S * SHOOT_PERIOD_S * 5000.0f, 0.01f);
 
-    /* 时间到：目标不再增加，load_done 置位 */
+    /* 卡住：反馈不动，目标领先到 SHOOT_STIR_MAX_PENDING_RAD 后停止累加 */
     shooter_loop(0, 0, 0, DM4310.targetangle);
-    assert(g_shooter_state.load_running == 0U && g_shooter_state.load_done == 1U);
-    const float final_target = DM4310.targetangle;
-    for (int i = 0; i < 5; ++i) shooter_loop(0, 0, 0, final_target);
-    near(DM4310.targetangle, final_target, 0.0f);
+    const float stuck = DM4310.realangle;
+    for (int i = 0; i < 1000; ++i) shooter_loop(0, 0, 0, stuck);
+    assert(g_shooter_state.load_running == 0U);
+    const float lead = DM4310.targetangle - DM4310.realangle;
+    assert(lead > SHOOT_STIR_MAX_PENDING_RAD - 0.01f && lead < SHOOT_STIR_MAX_PENDING_RAD + 0.002f);
 
-    /* 离开 LOAD 再进入，重新从当前实测位置开始下一轮 */
+    /* 卡弹解除：反馈跟上后继续推 */
+    shooter_loop(0, 0, 0, DM4310.targetangle);
+    assert(g_shooter_state.load_running == 1U);
+
+    /* 离开 LOAD 即释放，再进入从当前实测位置重新开始 */
+    Shoot_Block();
+    clear_log();
+    shooter_loop(0, 0, 0, DM4310.targetangle);
+    const CAN_TxFrame_t *stop_frame = last_frame(q_can3(), DIAL_MOTOR_ID);
+    assert(stop_frame != NULL && stop_frame->data[7] == 0xFDU);
+    assert(g_shooter_state.load_running == 0U && g_shooter_state.load_done == 0U);
+    Shoot_Load();
+    shooter_loop(0, 0, 0, DM4310.targetangle);
+    assert(g_shooter_state.load_running == 1U);
+
+    Shoot_Ready();
+    clear_log();
+    shooter_loop(0, 0, 0, DM4310.targetangle);
+    stop_frame = last_frame(q_can3(), DIAL_MOTOR_ID);
+    assert(stop_frame != NULL && stop_frame->data[7] == 0xFDU);
+    assert(g_shooter_state.load_running == 0U);
+
+    Shoot_Load();
+    shooter_loop(0, 0, 0, DM4310.targetangle);
+    tick += SHOOT_FB_TIMEOUT_MS + 1U;
+    Shoot_Run();
+    assert(g_shooter_state.load_running == 0U && g_shooter_state.dial_fb_lost == 1U);
+    shooter_loop(0, 0, 0, -1.0f);
+    assert(g_shooter_state.load_running == 1U);
+    near(DM4310WrapPosition(DM4310.targetangle - DM4310.realangle),
+         SHOOT_LOAD_SPEED_RAD_S * SHOOT_PERIOD_S, 0.0001f);
+
     Shoot_Block();
     Shoot_Load();
-    assert(g_shooter_state.load_running == 0U && g_shooter_state.load_done == 0U);
-    shooter_loop(0, 0, 0, final_target);
-    assert(g_shooter_state.load_running == 1U);
+    float position = DIAL_P_MAX - 0.02f;
+    for (int i = 0; i < 200; ++i)
+    {
+        Shoot_Load();
+        shooter_loop(0, 0, 0, position);
+        const float delta = DM4310WrapPosition(DM4310.targetangle - position);
+        assert(delta > -0.004f && delta < 0.004f);
+        assert(g_shooter_state.load_running == 1U);
+        position = DM4310.targetangle;
+    }
+    assert(DM4310.targetangle < DIAL_P_MIN + 0.2f);
 }
 
 /* 拨盘 realangle/target 到 +PMAX 后跳回 -PMAX：加角度超过上界要减 2*PMAX */
@@ -1163,17 +1194,17 @@ int main(void)
     test_pitch_decode_and_direction(); fprintf(stderr, "ok: pitch protocol position/direction\n");
     test_pitch_control_frame();     fprintf(stderr, "ok: pitch control MIT frame\n");
     test_top_state_machine();       fprintf(stderr, "ok: top state machine\n");
-    test_pitch_limits_and_trip();   fprintf(stderr, "ok: pitch limits/trip\n");
+    test_pitch_unlimited();         fprintf(stderr, "ok: pitch unlimited/lead clamp\n");
     test_yaw_stall();               fprintf(stderr, "ok: yaw stall latch\n");
     test_shooter();                 fprintf(stderr, "ok: shooter ramp/fire/dir-fault\n");
-    test_judges();                  fprintf(stderr, "ok: judges/auto-recover\n");
+    test_judges();                  fprintf(stderr, "ok: judges/manual-reset latch\n");
     test_no_yaw_feedback();         fprintf(stderr, "ok: no yaw feedback isolation\n");
     test_friction_negative_current_pack(); fprintf(stderr, "ok: negative friction current pack\n");
     test_protect_emergency_brake(); fprintf(stderr, "ok: PROTECT emergency brake\n");
-    test_load_state();              fprintf(stderr, "ok: LOAD constant slow push time\n");
+    test_load_state();              fprintf(stderr, "ok: LOAD continuous push/jam hold\n");
     test_dial_position_wrap();      fprintf(stderr, "ok: dial PMAX wrap\n");
     test_frame_counter_zero_reset(); fprintf(stderr, "ok: FrameCounter zero runtime reset\n");
-    puts("PASS: CAN1/CAN2 topology, pitch MIT + dial POS_VEL, limits/trip, yaw stall latch, "
-         "shooter ramp/interlocks/steps, judges and auto-recover, Protect_Judge");
+    puts("PASS: CAN1/CAN2/CAN3 topology, pitch MIT + dial POS_VEL, pitch unlimited/lead clamp, yaw stall latch, "
+         "shooter ramp/interlocks/steps, latched judges, Protect_Judge");
     return 0;
 }
